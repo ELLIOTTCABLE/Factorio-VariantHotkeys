@@ -11,6 +11,8 @@ local HudSketch = {}
 
 -- Set by control.lua: called with (player, itemName) when the player clicks an item in the quickbar HUD.
 HudSketch.onPick = nil
+-- Set by control.lua: given a player, returns the function HudSketch.show takes as tablesFor. Lets the HUD redraw itself without a hotkey press.
+HudSketch.tablesFor = nil
 
 ------------------------------------------------------------------------
 -- Tweakable constants.
@@ -542,21 +544,23 @@ end
 -- Entry point and lifetime.
 ------------------------------------------------------------------------
 
+-- Draws the HUDs for whatever the player holds now, to last `ttl` more ticks. Leaves the timeout itself alone. Returns whether anything is showing.
 ---@param player LuaPlayer
 ---@param tablesFor fun(itemName: string): table, boolean Gives the direction-keyed (non-looping) transition table to use for the held item, and whether it is a Handmade one.
----@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
-function HudSketch.show(player, tablesFor, event)
-	if player == nil or not player.valid then return end
-	local s = state(player.index)
+---@param cursor MapPosition? Where the mouse is on the map, if known.
+---@param direction defines.direction? Which way the held building faces, if known.
+---@param ttl integer
+local function draw(player, s, tablesFor, cursor, direction, ttl)
 	clearRenders(s)
 
 	local mode = player.mod_settings["VariantHotkeys-hud-sketch"].value
 	local name = heldItemName(player)
 	if mode == "none" or not validItem(name) then
 		clearAll(player, s)
-		return
+		s.shownName = nil
+		return false
 	end
-	local ttl = player.mod_settings["VariantHotkeys-hud-sketch-ticks"].value
+	s.shownName = name
 	local tables, wholeFamily = tablesFor(name)
 	tables = tables or {}
 
@@ -574,7 +578,7 @@ function HudSketch.show(player, tablesFor, event)
 	end
 
 	if mode == "cursor" or mode == "both" then
-		drawCursor(player, s, neighbours, ttl, name, event and event.cursor_position, event and event.cursor_direction)
+		drawCursor(player, s, neighbours, ttl, name, cursor, direction)
 		s.cursorLast = { name = name, neighbours = neighbours }
 	else
 		s.cursorLast = nil
@@ -584,9 +588,40 @@ function HudSketch.show(player, tablesFor, event)
 	else
 		clearFrame(player, s)
 	end
-	s.ttl = ttl
-	s.expires = game.tick + ttl
+	return true
 end
+
+-- Called by control.lua after one of the mod's hotkeys (or a click in the quickbar HUD): show the HUDs and restart the timeout.
+---@param player LuaPlayer
+---@param tablesFor fun(itemName: string): table, boolean
+---@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
+function HudSketch.show(player, tablesFor, event)
+	if player == nil or not player.valid then return end
+	local s = state(player.index)
+	if event ~= nil and event.cursor_position ~= nil then
+		s.lastCursor = { position = { x = event.cursor_position.x, y = event.cursor_position.y }, direction = event.cursor_direction }
+	end
+	local last = s.lastCursor
+	local ttl = player.mod_settings["VariantHotkeys-hud-sketch-ticks"].value
+	if draw(player, s, tablesFor, last and last.position, last and last.direction, ttl) then
+		s.ttl = ttl
+		s.expires = game.tick + ttl
+	end
+end
+
+-- While a HUD is showing, follow the cursor: if the player comes to hold a different item by any other means (pipette, quickbar, inventory), redraw
+-- for that item. This does not restart the timeout; only the mod's own hotkeys do.
+script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
+	if HudSketch.tablesFor == nil or storage.hud_sketch == nil then return end
+	local s = storage.hud_sketch[event.player_index]
+	if s == nil or s.expires == nil or s.expires <= event.tick then return end
+	local player = game.get_player(event.player_index)
+	if player == nil then return end
+	-- This event also fires when only the count changes (every belt placed), so do nothing unless the item itself is different.
+	if heldItemName(player) == s.shownName then return end
+	local last = s.lastCursor
+	draw(player, s, HudSketch.tablesFor(player), last and last.position, last and last.direction, s.expires - event.tick)
+end)
 
 -- Is this GUI element part of our frame?
 local function isOurs(element)

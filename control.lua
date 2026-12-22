@@ -144,6 +144,8 @@ local function hudTablesFor(player)
 	end
 end
 
+HudSketch.tablesFor = hudTablesFor
+
 -- Clicking an item in the quickbar HUD switches to it, like a hotkey press would.
 HudSketch.onPick = function(player, itemName)
 	if prototypes.item[itemName] == nil then return end
