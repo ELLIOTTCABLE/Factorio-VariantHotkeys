@@ -5,6 +5,12 @@
 -- those has the tiers yellow, red, blue and green. The tier keys (UP/DOWN) move within a variant, and the variant
 -- keys (LEFT/RIGHT) move between the variants of a family, staying at the same tier.
 --
+-- To some extent, the naming is arbitrary: try to match the vanilla/'Handmade' -- arrangements to maintain player
+-- expectations, but you'll have to decide for your own mod's purposes which two dimensions make the most sense to
+-- aiding a player in their navigation. (Prioritize items/buildings/chains that will need frequent, dynamic switching
+-- - a belt is more useful than an assembler, for instance, as many players will only ever use the highest tier of
+-- assembler they currently have available, but dynamically use the appropriate belt/inserter for the job.)
+--
 -- A family is written like this:
 --
 --	{
