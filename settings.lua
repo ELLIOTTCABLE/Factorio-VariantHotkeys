@@ -19,13 +19,13 @@ data:extend{
         name = "VariantHotkeys-keep-held-quality",
         type = "bool-setting",
         setting_type = "runtime-per-user",
-        default_value = false,
+        default_value = true,
     },
     {
         order = "d",
         name = "VariantHotkeys-match-hovered-quality",
         type = "bool-setting",
         setting_type = "runtime-per-user",
-        default_value = false,
+        default_value = true,
     },
 }
