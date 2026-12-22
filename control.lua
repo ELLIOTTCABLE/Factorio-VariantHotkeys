@@ -100,6 +100,7 @@ local function tryChangeItem(player, transitionDict)
 	local held = getPlayerHeldItem(player)
 	if held ~= nil and held.name ~= nil then
 		--game.print("held item: " .. serpent.line(held))
+		if not player.mod_settings["VariantHotkeys-keep-held-quality"].value then held.quality = nil end -- No quality means normal quality.
 		tryChangeFrom(player, transitionDict, held)
 	elseif player.selected ~= nil then
 		-- If nothing held, look at selected entity, if any.
@@ -107,6 +108,8 @@ local function tryChangeItem(player, transitionDict)
 		local item = entityProtToItem(player.selected, player.selected.prototype)
 		-- TODO maybe handle non-ghost tiles. Would need to check what's under cursor, not player.selected.
 		if item ~= nil then
+			-- The entity's items_to_place_this don't carry a quality, so take it from the entity (or ghost) itself.
+			if player.mod_settings["VariantHotkeys-match-hovered-quality"].value then item.quality = player.selected.quality end
 			tryChangeFrom(player, transitionDict, item)
 		end
 	else
