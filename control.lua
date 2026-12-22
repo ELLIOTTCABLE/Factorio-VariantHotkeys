@@ -129,6 +129,32 @@ end
 
 
 ------------------------------------------------------------------------
+-- Sketch HUD glue; see control/hud-sketch.lua.
+------------------------------------------------------------------------
+
+-- Which tables the HUD reads for a given held item, and whether they are Handmade ones. Always the non-looping tables, so short rings don't show the same item on both sides.
+---@param player LuaPlayer
+local function hudTablesFor(player)
+	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
+	return function(itemName)
+		if arrangement == "handmade" or (arrangement == "hybrid" and HandmadeModes.known[itemName]) then
+			return HandmadeModes.NON_LOOPING, true
+		end
+		return FactoriopediaModes.NON_LOOPING, false
+	end
+end
+
+-- Clicking an item in the quickbar HUD switches to it, like a hotkey press would.
+HudSketch.onPick = function(player, itemName)
+	if prototypes.item[itemName] == nil then return end
+	local held = getPlayerHeldItem(player)
+	local quality = nil
+	if held ~= nil and player.mod_settings["VariantHotkeys-keep-held-quality"].value then quality = held.quality end
+	switchToItemOrGhost(player, { name = itemName, quality = quality })
+	HudSketch.show(player, hudTablesFor(player), nil)
+end
+
+------------------------------------------------------------------------
 -- Handlers for the custom input events.
 ------------------------------------------------------------------------
 
@@ -191,13 +217,8 @@ local function handleEvent(event, transitionKey)
 			end
 		end)
 	end
-	-- Sketch HUD: show the neighbours of whatever is now held. It always uses the non-looping tables, so short rings don't show the same item on both sides.
-	HudSketch.show(player, function(itemName)
-		if arrangement == "handmade" or (arrangement == "hybrid" and HandmadeModes.known[itemName]) then
-			return HandmadeModes.NON_LOOPING, true
-		end
-		return FactoriopediaModes.NON_LOOPING, false
-	end, event)
+	-- Sketch HUD: show the neighbours of whatever is now held.
+	HudSketch.show(player, hudTablesFor(player), event)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch

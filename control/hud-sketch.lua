@@ -1,12 +1,16 @@
 -- THROWAWAY SKETCH: two experimental HUDs showing the neighbours of the held item after a hotkey press.
--- Remove this file, its `require` and its one call in control.lua, and the "hud-sketch" settings/locale to remove it entirely.
+-- Remove this file, its `require` and its uses in control.lua, the "hud-sketch" entries in data.lua, settings.lua and the locale, and graphics/hud-sketch-disc.png to remove it entirely.
 --
 -- Sketch A ("cursor"): item icons drawn in the world around the mouse cursor with LuaRendering.
--- Sketch B ("quickbar"): a small T-shaped GUI placed (approximately) just above the quickbar.
+-- Sketch B ("quickbar"): a T of item slots above the quickbar. It is a normal GUI frame with its chrome hidden; hovering it for a moment shows the chrome
+-- (title, drag handle, alignment guide), so the player can drag it into line with their quickbar.
 --
 -- NOTE: this ignores the "skip unresearched items" filtering entirely; it walks the unfiltered transition table.
 
 local HudSketch = {}
+
+-- Set by control.lua: called with (player, itemName) when the player clicks an item in the quickbar HUD.
+HudSketch.onPick = nil
 
 ------------------------------------------------------------------------
 -- Tweakable constants.
@@ -34,19 +38,29 @@ local CURSOR = {
 	pixels_per_tile = 32, -- At zoom 1.
 }
 
--- Sketch B (quickbar). All pixel values are at display scale 1 and get multiplied by player.display_scale.
+-- Sketch B (quickbar). Sizes are in GUI units (pixels at display scale 1).
 local QUICKBAR = {
 	slot_size = 40, -- Width/height of one quickbar slot (style "slot_button" is size 40).
-	bottom_margin = 8, -- GUESS: gap between the bottom of the screen and the bottom quickbar row.
-	left_offset = 0, -- GUESS: horizontal shift of the slot block from "perfectly centred on screen". The real bar has the shortcut bar and page buttons beside it, so this is probably not 0.
-	half_gap = 4, -- GUESS: the bar seems to be drawn as two tables of half-width with spacing 4 between them (quick_bar_inner_panel horizontal_spacing = 4).
-	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
-	frame_style = "invisible_frame", -- Borderless frame from core style.lua. Try "frame" or "quick_bar_slot_window_frame" for a visible background.
+	header_height = 28, -- Height reserved for the title bar. Reserved even while it is hidden, so nothing shifts when it appears.
+	padding = 4, -- Padding inside the frame; the same whether or not the chrome is showing.
+	guide_height = 20, -- Height of the alignment guide's half-slots.
+	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
+	leave_grace = 10, -- Ticks the mouse may be off the HUD (e.g. crossing a gap) before it counts as having left.
+	stale_after = 900, -- Safety net: if we believe the mouse is inside but hear nothing for this many ticks, assume we missed it leaving.
+	tee_frame_style = "invisible_frame", -- Frame style while only the T shows.
+	panel_frame_style = "frame", -- Frame style once the chrome shows.
 	cell_style = "slot_button",
 	centre_style = "yellow_slot_button",
+	guide_style = "slot_button",
+	title = "Variant Hotkeys - drag me so the bottom row sits on your quickbar",
+	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
+	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
+	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
 }
 
 local FRAME_NAME = "VariantHotkeys-hud-sketch"
+-- Columns left of the quickbar's first slot: three for neighbours spilling leftwards, then the imaginary "slot -1".
+local LEFT_COLUMNS = math.max(STEPS.LEFT, STEPS.RIGHT) + 1
 
 ------------------------------------------------------------------------
 -- Helpers.
@@ -56,7 +70,7 @@ local function state(playerIndex)
 	storage.hud_sketch = storage.hud_sketch or {}
 	local s = storage.hud_sketch[playerIndex]
 	if s == nil then
-		s = { renders = {}, expires = nil }
+		s = { renders = {}, expires = nil, mode = "tee" }
 		storage.hud_sketch[playerIndex] = s
 	end
 	return s
@@ -101,16 +115,25 @@ local function clearRenders(s)
 	s.renders = {}
 end
 
-local function clearFrame(player)
-	if player and player.valid then
-		local frame = player.gui.screen[FRAME_NAME]
-		if frame and frame.valid then frame.destroy() end
-	end
+local function getFrame(player)
+	if player == nil or not player.valid then return nil end
+	local frame = player.gui.screen[FRAME_NAME]
+	if frame ~= nil and frame.valid then return frame end
+	return nil
+end
+
+local function clearFrame(player, s)
+	local frame = getFrame(player)
+	if frame ~= nil then frame.destroy() end
+	s.mode = "tee"
+	s.inside = false
+	s.insideSince = nil
 end
 
 local function clearAll(player, s)
 	clearRenders(s)
-	clearFrame(player)
+	clearFrame(player, s)
+	s.cursorLast = nil
 	s.expires = nil
 end
 
@@ -135,9 +158,10 @@ local function snappedCentre(proto, pos, direction)
 	return { x = snap(pos.x, w), y = snap(pos.y, h) }
 end
 
-local function drawCursor(player, s, neighbours, ttl, centreName, event)
+---@param cursor MapPosition? Where the mouse is on the map, if known.
+---@param direction defines.direction? Which way the held building faces, if known.
+local function drawCursor(player, s, neighbours, ttl, centreName, cursor, direction)
 	local proto = prototypes.item[centreName]
-	local cursor = event and event.cursor_position
 	-- Buildings and tiles: centre on the game's grid-snapped build position. Everything else: centre on the held icon beside the mouse pointer.
 	local buildable = proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil) and cursor ~= nil
 	local baseX, baseY = 0, 0
@@ -147,16 +171,16 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 		baseY = CURSOR.item_centre_px[2] * tilesPerPixel
 	end
 
-	-- Keep the cross where it first appeared for as long as the mouse hasn't moved. Otherwise it would shift by half a tile whenever the next item snaps differently (odd/even sizes, or building vs plain item).
-	-- Rotating the building also starts afresh: rotation can move the ghost, the cross follows it, and it should stay there rather than jump back.
+	-- Keep the cross where it first appeared for as long as the mouse hasn't moved. Otherwise it would shift by half a tile whenever the game snaps the
+	-- ghost differently: for the next item (odd/even sizes, or building vs plain item), or for the same building after it is rotated.
 	if cursor ~= nil then
-		local centre = buildable and snappedCentre(proto, cursor, event.cursor_direction) or { x = cursor.x + baseX, y = cursor.y + baseY }
+		local centre = buildable and snappedCentre(proto, cursor, direction) or { x = cursor.x + baseX, y = cursor.y + baseY }
 		local lock = s.lock
-		if lock ~= nil and lock.expires >= game.tick and lock.cursor.x == cursor.x and lock.cursor.y == cursor.y and lock.direction == event.cursor_direction then
+		if lock ~= nil and lock.expires >= game.tick and lock.cursor.x == cursor.x and lock.cursor.y == cursor.y then
 			baseX = baseX + (lock.centre.x - centre.x)
 			baseY = baseY + (lock.centre.y - centre.y)
 		else
-			lock = { cursor = { x = cursor.x, y = cursor.y }, centre = centre, direction = event.cursor_direction }
+			lock = { cursor = { x = cursor.x, y = cursor.y }, centre = centre }
 			s.lock = lock
 		end
 		lock.expires = game.tick + ttl
@@ -204,6 +228,19 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 	end
 end
 
+-- The held building is about to be rotated: redraw the cross for the direction it will have, so the position lock can cancel out any change in snapping.
+local function redrawCursorAfterRotation(event, quarterTurns)
+	local player = game.get_player(event.player_index)
+	if player == nil then return end
+	local s = state(event.player_index)
+	local last = s.cursorLast
+	if last == nil or s.expires == nil or s.expires <= event.tick or event.cursor_position == nil then return end
+	-- GUESS: this event arrives before the game rotates, and rotating moves on by a quarter turn (4 of the 16 directions).
+	local direction = ((event.cursor_direction or 0) + 4 * quarterTurns) % 16
+	clearRenders(s)
+	drawCursor(player, s, last.neighbours, s.expires - event.tick, last.name, event.cursor_position, direction)
+end
+
 ------------------------------------------------------------------------
 -- Sketch B: quickbar.
 ------------------------------------------------------------------------
@@ -248,12 +285,11 @@ local function familyOf(tables, itemName, wholeFamily)
 	return family
 end
 
--- Returns (visibleRowCount, rowIndexOrNil, slotIndexOrNil). Rows are 1 = top.
--- Finds the leftmost slot holding any item of the family, so the HUD stays put while moving within a family.
+-- Returns (visibleRowCount, slotIndexOrNil): the leftmost slot holding any item of the family, so the HUD stays put while moving within a family.
 local function findInQuickbar(player, family)
 	local width = player.quick_bar_width or 10
 	local rows = 0
-	local foundRow, foundSlot
+	local foundSlot
 	for row = 1, QUICKBAR.max_rows do
 		local page = player.get_active_quick_bar_page(row)
 		if page == nil then break end
@@ -262,79 +298,167 @@ local function findInQuickbar(player, family)
 			-- Assumption: slot_index is 1-based within the page.
 			local slotName = slotItemName(player.get_quick_bar_slot(page, slot))
 			if slotName ~= nil and family[slotName] then
-				foundRow, foundSlot = row, slot
+				foundSlot = slot
 				break
 			end
 		end
 	end
-	return math.max(rows, 1), foundRow, foundSlot
+	return math.max(rows, 1), foundSlot
 end
 
-local function addCell(tbl, name, isCentre)
-	if name ~= nil then
-		local b = tbl.add{
-			type = "sprite-button",
-			sprite = "item/" .. name,
-			style = isCentre and QUICKBAR.centre_style or QUICKBAR.cell_style,
-		}
-		b.ignored_by_interaction = true
-	else
-		local e = tbl.add{ type = "empty-widget" }
-		e.style.width = QUICKBAR.slot_size
-		e.style.height = QUICKBAR.slot_size
-		e.ignored_by_interaction = true
+-- The frame's layout is the same in both modes, so the T never moves when the chrome appears:
+--   header   fixed height; holds the title and drag handle, which are only visible in panel mode
+--   grid     table of slot-sized cells: LEFT_COLUMNS columns, then one per quickbar slot, then room for neighbours spilling rightwards;
+--            STEPS.UP rows of tiers above, then the row holding the held item and its variants
+--   bottom   fixed height; under "slot -1" the tiers below, and under the quickbar's columns the alignment guide (only visible in panel mode)
+-- The player lines the guide up with the top row of their quickbar; the T's centre row is then directly above the bar.
+
+local function applyMode(frame, panel)
+	frame.style = panel and QUICKBAR.panel_frame_style or QUICKBAR.tee_frame_style
+	frame.style.padding = QUICKBAR.padding
+	local body = frame.body
+	body.header.title.visible = panel
+	body.header.drag.visible = panel
+	body.bottom.guide.visible = panel
+	-- While only the T shows, everything but the item buttons lets clicks through to the world. As a panel, it behaves as a panel.
+	frame.ignored_by_interaction = not panel
+	body.ignored_by_interaction = not panel
+	body.header.ignored_by_interaction = not panel
+	body.grid.ignored_by_interaction = not panel
+	body.bottom.ignored_by_interaction = not panel
+	body.bottom.down.ignored_by_interaction = not panel
+	for _, parent in pairs{ body.grid, body.bottom, body.bottom.down } do
+		for _, child in pairs(parent.children) do
+			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
+		end
 	end
 end
 
-local function drawQuickbar(player, centreName, neighbours, tables, wholeFamily)
-	local width = player.quick_bar_width or 10
-	local rows, _, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
-	local inBar = foundSlot ~= nil
-	local columnIndex = foundSlot or 0 -- 0 = imaginary "slot -1" left of the first slot.
+local function addSpacer(parent, name, width, height, panel)
+	local e = parent.add{ type = "empty-widget", name = name }
+	e.style.width = width
+	e.style.height = height
+	e.ignored_by_interaction = not panel
+	e.raise_hover_events = true
+	return e
+end
 
+local function addItemCell(parent, name, isCentre)
+	local b = parent.add{
+		type = "sprite-button",
+		sprite = "item/" .. name,
+		style = isCentre and QUICKBAR.centre_style or QUICKBAR.cell_style,
+		tags = { VariantHotkeys_hud_item = name },
+	}
+	b.raise_hover_events = true
+	return b
+end
+
+local function createFrame(player, s, columns, width)
+	local slot = QUICKBAR.slot_size
+	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.tee_frame_style }
+	frame.raise_hover_events = true
+	local body = frame.add{ type = "flow", name = "body", direction = "vertical" }
+	body.style.vertical_spacing = 0
+	body.raise_hover_events = true
+
+	local header = body.add{ type = "flow", name = "header", direction = "horizontal" }
+	header.style.height = QUICKBAR.header_height
+	header.style.width = columns * slot
+	header.raise_hover_events = true
+	local title = header.add{ type = "label", name = "title", caption = QUICKBAR.title, style = "frame_title" }
+	title.drag_target = frame
+	title.raise_hover_events = true
+	local drag = header.add{ type = "empty-widget", name = "drag", style = "draggable_space_header" }
+	drag.style.horizontally_stretchable = true
+	drag.style.height = QUICKBAR.header_height - 4
+	drag.drag_target = frame
+	drag.raise_hover_events = true
+
+	local grid = body.add{ type = "table", name = "grid", column_count = columns, style = "slot_table" }
+	grid.raise_hover_events = true
+
+	local bottom = body.add{ type = "flow", name = "bottom", direction = "horizontal" }
+	bottom.style.horizontal_spacing = 0
+	bottom.style.height = STEPS.DOWN * slot
+	bottom.raise_hover_events = true
+	addSpacer(bottom, "spacer", (LEFT_COLUMNS - 1) * slot, slot, false)
+	local down = bottom.add{ type = "flow", name = "down", direction = "vertical" }
+	down.style.vertical_spacing = 0
+	down.style.width = slot
+	down.raise_hover_events = true
+	local guide = bottom.add{ type = "flow", name = "guide", direction = "horizontal" }
+	guide.style.horizontal_spacing = 0
+	guide.raise_hover_events = true
+	for _ = 1, width do
+		local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
+		g.style.height = QUICKBAR.guide_height
+		g.ignored_by_interaction = true
+	end
+
+	s.columns = columns
+	return frame
+end
+
+-- Where to put the frame until the player has dragged it somewhere: a guess that centres the quickbar's slots on screen.
+local function guessLocation(player, rows, width)
 	local scale = player.display_scale or 1
 	local res = player.display_resolution
 	local slot = QUICKBAR.slot_size * scale
-	-- GUESSED position; mods can't ask where the quickbar is.
-	local gap = QUICKBAR.half_gap * scale
-	local blockWidth = width * slot + gap
-	local blockLeft = (res.width - blockWidth) / 2 + QUICKBAR.left_offset * scale
-	local colX = blockLeft + (columnIndex - 1) * slot
-	if columnIndex > width / 2 then colX = colX + gap end
+	local firstSlotX = (res.width - width * slot) / 2
 	local topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
-	local centreY = topRowY - slot -- Centre cell sits one row above the topmost quickbar row.
+	return {
+		x = math.floor(firstSlotX - LEFT_COLUMNS * slot - QUICKBAR.padding * scale),
+		y = math.floor(topRowY - (STEPS.UP + 1) * slot - (QUICKBAR.header_height + QUICKBAR.padding) * scale),
+	}
+end
 
-	local upCount = STEPS.UP
-	local downCount = inBar and 0 or STEPS.DOWN
+local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFamily)
+	local width = player.quick_bar_width or 10
+	local rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
+	local inBar = foundSlot ~= nil
 	local side = math.max(STEPS.LEFT, STEPS.RIGHT)
+	local columns = LEFT_COLUMNS + width + side
+	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
+	local slot = QUICKBAR.slot_size
+	local panel = s.mode == "panel"
 
-	local frameX = colX - side * slot
-	local frameY = centreY - upCount * slot
-	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.frame_style }
-	frame.ignored_by_interaction = true
-	frame.location = { x = math.floor(frameX), y = math.floor(frameY) }
-	local cols = side * 2 + 1
-	local tbl = frame.add{ type = "table", column_count = cols, style = "slot_table" }
-	tbl.ignored_by_interaction = true
-
-	local left, right, up, down = neighbours.LEFT, neighbours.RIGHT, neighbours.UP, neighbours.DOWN
-	-- Up rows: furthest first (top of the grid).
-	for r = upCount, 1, -1 do
-		for c = 1, cols do addCell(tbl, c == side + 1 and up[r] or nil, false) end
+	local frame = getFrame(player)
+	if frame ~= nil and s.columns ~= columns then
+		frame.destroy()
+		frame = nil
 	end
-	-- Centre row: left neighbours mirrored (nearest next to centre), centre, right neighbours.
-	for c = 1, cols do
-		if c <= side then
-			addCell(tbl, left[side + 1 - c], false)
-		elseif c == side + 1 then
-			addCell(tbl, centreName, true)
-		else
-			addCell(tbl, right[c - side - 1], false)
+	if frame == nil then
+		frame = createFrame(player, s, columns, width)
+		storage.hud_sketch_location = storage.hud_sketch_location or {}
+		frame.location = storage.hud_sketch_location[player.index] or guessLocation(player, rows, width)
+	end
+
+	local body = frame.body
+	local left, right, up, down = neighbours.LEFT, neighbours.RIGHT, neighbours.UP, neighbours.DOWN
+	local grid = body.grid
+	grid.clear()
+	-- Tier rows: furthest first (top of the grid).
+	for r = STEPS.UP, 1, -1 do
+		for c = 1, columns do
+			if c == anchorColumn and up[r] ~= nil then addItemCell(grid, up[r], false) else addSpacer(grid, nil, slot, slot, panel) end
 		end
 	end
-	for r = 1, downCount do
-		for c = 1, cols do addCell(tbl, c == side + 1 and down[r] or nil, false) end
+	-- The held item's row, with its variants either side.
+	for c = 1, columns do
+		local d = c - anchorColumn
+		local name
+		if d == 0 then name = centreName elseif d < 0 then name = left[-d] else name = right[d] end
+		if name ~= nil then addItemCell(grid, name, d == 0) else addSpacer(grid, nil, slot, slot, panel) end
 	end
+	-- Tiers below only fit when the HUD sits beside the bar, not above it.
+	local downFlow = body.bottom.down
+	downFlow.clear()
+	for r = 1, STEPS.DOWN do
+		if not inBar and down[r] ~= nil then addItemCell(downFlow, down[r], false) else addSpacer(downFlow, nil, slot, slot, panel) end
+	end
+
+	applyMode(frame, panel)
 end
 
 ------------------------------------------------------------------------
@@ -343,16 +467,18 @@ end
 
 ---@param player LuaPlayer
 ---@param tablesFor fun(itemName: string): table, boolean Gives the direction-keyed (non-looping) transition table to use for the held item, and whether it is a Handmade one.
----@param event EventData.CustomInputEvent? The input event, for its cursor position.
+---@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
 function HudSketch.show(player, tablesFor, event)
 	if player == nil or not player.valid then return end
 	local s = state(player.index)
-	clearAll(player, s)
+	clearRenders(s)
 
 	local mode = player.mod_settings["VariantHotkeys-hud-sketch"].value
-	if mode == "none" then return end
 	local name = heldItemName(player)
-	if not validItem(name) then return end
+	if mode == "none" or not validItem(name) then
+		clearAll(player, s)
+		return
+	end
 	local ttl = player.mod_settings["VariantHotkeys-hud-sketch-ticks"].value
 	local tables, wholeFamily = tablesFor(name)
 	tables = tables or {}
@@ -370,22 +496,102 @@ function HudSketch.show(player, tablesFor, event)
 		neighbours[key] = list
 	end
 
-	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl, name, event) end
-	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours, tables, wholeFamily) end
+	if mode == "cursor" or mode == "both" then
+		drawCursor(player, s, neighbours, ttl, name, event and event.cursor_position, event and event.cursor_direction)
+		s.cursorLast = { name = name, neighbours = neighbours }
+	else
+		s.cursorLast = nil
+	end
+	if mode == "quickbar" or mode == "both" then
+		drawQuickbar(player, s, name, neighbours, tables, wholeFamily)
+	else
+		clearFrame(player, s)
+	end
+	s.ttl = ttl
 	s.expires = game.tick + ttl
 end
 
-script.on_nth_tick(10, function(event)
+-- Is this GUI element part of our frame?
+local function isOurs(element)
+	if element == nil or not element.valid or element.get_mod() ~= script.mod_name then return false end
+	local e = element
+	while e ~= nil do
+		if e.name == FRAME_NAME then return true end
+		e = e.parent
+	end
+	return false
+end
+
+script.on_event(defines.events.on_gui_hover, function(event)
+	if not isOurs(event.element) then return end
+	local s = state(event.player_index)
+	s.inside = true
+	s.insideSince = s.insideSince or event.tick
+	s.lastHeard = event.tick
+end)
+
+script.on_event(defines.events.on_gui_leave, function(event)
+	if not isOurs(event.element) then return end
+	local s = state(event.player_index)
+	s.inside = false
+	s.leftAt = event.tick
+	s.lastHeard = event.tick
+end)
+
+script.on_event(defines.events.on_gui_location_changed, function(event)
+	local element = event.element
+	if element == nil or not element.valid or element.name ~= FRAME_NAME or element.get_mod() ~= script.mod_name then return end
+	storage.hud_sketch_location = storage.hud_sketch_location or {}
+	storage.hud_sketch_location[event.player_index] = { x = element.location.x, y = element.location.y }
+end)
+
+script.on_event(defines.events.on_gui_click, function(event)
+	local element = event.element
+	if element == nil or not element.valid or element.get_mod() ~= script.mod_name then return end
+	local name = element.tags and element.tags.VariantHotkeys_hud_item
+	if name == nil or HudSketch.onPick == nil then return end
+	local player = game.get_player(event.player_index)
+	if player ~= nil then HudSketch.onPick(player, name) end
+end)
+
+script.on_nth_tick(5, function(event)
 	if storage.hud_sketch == nil then return end
+	local tick = event.tick
 	for playerIndex, s in pairs(storage.hud_sketch) do
-		if s.expires ~= nil and event.tick >= s.expires then
-			clearAll(game.get_player(playerIndex), s)
+		if s.expires ~= nil then
+			local player = game.get_player(playerIndex)
+			local frame = getFrame(player)
+			if frame ~= nil then
+				if s.inside and tick - (s.lastHeard or tick) > QUICKBAR.stale_after then
+					s.inside = false
+					s.leftAt = tick
+				end
+				if s.inside then
+					-- The mouse is over the HUD: keep it, and after a moment show the chrome.
+					s.expires = tick + (s.ttl or 90)
+					if s.mode ~= "panel" and tick - (s.insideSince or tick) >= QUICKBAR.panel_delay then
+						s.mode = "panel"
+						applyMode(frame, true)
+					end
+				elseif s.insideSince ~= nil and tick - (s.leftAt or tick) > QUICKBAR.leave_grace then
+					-- It has properly left: start the countdown from when it left.
+					s.insideSince = nil
+					s.expires = (s.leftAt or tick) + (s.ttl or 90)
+				end
+			end
+			if tick >= s.expires then
+				clearAll(player, s)
+			end
 		end
 	end
 end)
 
+script.on_event("VariantHotkeys-hud-sketch-rotate", function(event) redrawCursorAfterRotation(event, 1) end)
+script.on_event("VariantHotkeys-hud-sketch-reverse-rotate", function(event) redrawCursorAfterRotation(event, -1) end)
+
 script.on_event(defines.events.on_player_removed, function(event)
 	if storage.hud_sketch ~= nil then storage.hud_sketch[event.player_index] = nil end
+	if storage.hud_sketch_location ~= nil then storage.hud_sketch_location[event.player_index] = nil end
 end)
 
 return HudSketch
