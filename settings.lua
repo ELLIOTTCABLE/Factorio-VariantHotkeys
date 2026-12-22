@@ -4,7 +4,7 @@ data:extend{
         name = "VariantHotkeys-arrangement",
         type = "string-setting",
         setting_type = "runtime-per-user",
-        allowed_values = {"factoriopedia", "handmade"},
+        allowed_values = {"factoriopedia", "handmade", "hybrid"},
         default_value = "factoriopedia",
     },
     {

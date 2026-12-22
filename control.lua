@@ -141,47 +141,54 @@ local function handleEvent(event, transitionKey)
 
 	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
 	local looping = player.mod_settings["VariantHotkeys-looping"].value
-	local modes
-	if arrangement == "factoriopedia" then
-		modes = FactoriopediaModes
-	elseif arrangement == "handmade" then
-		modes = HandmadeModes
-	else
+	if arrangement ~= "factoriopedia" and arrangement ~= "handmade" and arrangement ~= "hybrid" then
 		log("Error: unknown player mode: " .. arrangement)
 		return
 	end
-	if looping then
-		transitionDict = modes.LOOPING
-	else
-		transitionDict = modes.NON_LOOPING
+	local function tablesOf(modes)
+		if looping then
+			return modes.LOOPING
+		else
+			return modes.NON_LOOPING
+		end
 	end
-	if arrangement == "handmade" then
+	local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
+	local force = player.force
+
+	local function handmadeTransitions(startItemName)
 		-- Skip over items that can't be switched to. Missing items (e.g. Quality or Recycler disabled) are always skipped; locked ones only when Factoriopedia is hiding them.
-		local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
-		local force = player.force
 		local function isAvailable(name)
 			return prototypes.item[name] ~= nil and (not hideLocked or force.is_visible{type = "item", name = name})
 		end
-		tryChangeItem(player, function(startItemName)
-			return { [startItemName] = skipUnavailable(transitionDict[transitionKey], startItemName, isAvailable) }
-		end)
-	elseif player.hide_locked_prototypes_in_factoriopedia
-		and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value then
-		-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
-		-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
-		local force = player.force
-		tryChangeItem(player, function(startItemName)
+		return { [startItemName] = skipUnavailable(tablesOf(HandmadeModes)[transitionKey], startItemName, isAvailable) }
+	end
+
+	local function factoriopediaTransitions(startItemName)
+		if hideLocked then
+			-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
+			-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
 			local unlocked = FactoriopediaModes.build(function(item)
 				return item.name == startItemName or force.is_visible{type = "item", name = item.name}
 			end)
-			if looping then
-				return unlocked.LOOPING[transitionKey]
+			return tablesOf(unlocked)[transitionKey]
+		else
+			return tablesOf(FactoriopediaModes)[transitionKey]
+		end
+	end
+
+	if arrangement == "handmade" then
+		tryChangeItem(player, handmadeTransitions)
+	elseif arrangement == "factoriopedia" then
+		tryChangeItem(player, factoriopediaTransitions)
+	else
+		-- Hybrid: Handmade for the items it knows, Factoriopedia for everything else. An item Handmade knows but has no link for in this direction stays put.
+		tryChangeItem(player, function(startItemName)
+			if HandmadeModes.known[startItemName] then
+				return handmadeTransitions(startItemName)
 			else
-				return unlocked.NON_LOOPING[transitionKey]
+				return factoriopediaTransitions(startItemName)
 			end
 		end)
-	else
-		tryChangeItem(player, function() return transitionDict[transitionKey] end)
 	end
 end
 
