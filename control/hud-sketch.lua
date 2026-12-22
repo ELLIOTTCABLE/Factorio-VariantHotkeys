@@ -56,6 +56,9 @@ local QUICKBAR = {
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
 	title = "Variants HUD",
+	info_tooltip = "This shows the variants and tiers of the item in your cursor, above its slot in your quickbar.\n\n"
+		.. "To line it up with your quickbar: hover over this title bar, and a row of half-height slots appears below the window. "
+		.. "Drag the window until those cover the top half of your quickbar's top row.",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
@@ -409,6 +412,9 @@ local function createFrame(player, s, sectors)
 	local title = header.add{ type = "label", name = "title", caption = QUICKBAR.title, style = "frame_title" }
 	title.drag_target = frame
 	title.raise_hover_events = true
+	-- The game's own blue "i" icon (the sprite named "info", as shown beside settings that have a description), with an ordinary tooltip.
+	local info = header.add{ type = "label", name = "info", caption = "[img=info]", tooltip = QUICKBAR.info_tooltip }
+	info.raise_hover_events = true
 	local drag = header.add{ type = "empty-widget", name = "drag", style = "draggable_space_header" }
 	drag.style.horizontally_stretchable = true
 	drag.style.height = 24
@@ -622,10 +628,10 @@ local function isOurs(element)
 	return false
 end
 
--- The alignment guide only shows while the mouse is on the title bar (the title or the drag handle), which is also where it is while dragging.
+-- The alignment guide only shows while the mouse is on the title bar (the title, the info icon or the drag handle), which is also where it is while dragging.
 local function setOverHandle(event, over)
 	local name = event.element.name
-	if name ~= "title" and name ~= "drag" then return end
+	if name ~= "title" and name ~= "info" and name ~= "drag" then return end
 	local s = state(event.player_index)
 	s.overHandle = over
 	local frame = getFrame(game.get_player(event.player_index))
