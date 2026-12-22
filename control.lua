@@ -45,19 +45,12 @@ end
 local function switchToItemOrGhost(player, item)
 	player.clear_cursor() -- Do this before anything else, to put held items back into inventory.
 	-- Given player and item name, switch to item or ghost with that itemName, depending if player has that item.
-	local inventory = player.get_main_inventory()
-	-- Note that this inventory will be nil if player is in remote view.
-	if inventory ~= nil then
-		local targetInInventory = inventory.find_item_stack(item)
-		if targetInInventory ~= nil then
-			player.cursor_stack.set_stack(targetInInventory)
-			showSwitchMessage(player, item)
-			targetInInventory.clear() -- Remove from inventory so we don't dupe items.
-			return
-		end
+	-- Use the game's own pipette rather than moving the stack ourselves, so this behaves like pressing the pipette key on that item: the inventory slot gets the "hand" marker (so clearing the cursor puts the stack back where it came from), and on_player_pipette is raised for other mods.
+	-- Passing allow_ghost = true gives a ghost if the player doesn't have the item, including in remote view.
+	if not player.pipette(prototypes.item[item.name], item.quality, true) then
+		-- Pipette found nothing to put in the cursor, so put a ghost there ourselves.
+		player.cursor_ghost = item
 	end
-	-- If we reach this point we couldn't put an item from inventory into player's cursor, so put a ghost instead.
-	player.cursor_ghost = item
 	showSwitchMessage(player, item)
 end
 
