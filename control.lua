@@ -194,9 +194,9 @@ local function handleEvent(event, transitionKey)
 	-- Sketch HUD: show the neighbours of whatever is now held. It always uses the non-looping tables, so short rings don't show the same item on both sides.
 	HudSketch.show(player, function(itemName)
 		if arrangement == "handmade" or (arrangement == "hybrid" and HandmadeModes.known[itemName]) then
-			return HandmadeModes.NON_LOOPING
+			return HandmadeModes.NON_LOOPING, true
 		end
-		return FactoriopediaModes.NON_LOOPING
+		return FactoriopediaModes.NON_LOOPING, false
 	end, event)
 end
 
