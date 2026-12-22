@@ -10,6 +10,9 @@ local DOWN = {} ---@type KeyTransitionTable
 local LEFT = {} ---@type KeyTransitionTable
 local RIGHT = {} ---@type KeyTransitionTable
 
+-- The links that close each chain into a ring, so they can be left out when not looping.
+local wraps = {} ---@type { dir: string, from: string, to: string }[]
+
 local function addUpperLower(a, b, override)
 	if (not override) and (DOWN[a] ~= nil or UP[b] ~= nil) then
 		log("Error: tried to create upper-lower relation between " .. a .. " and " .. b .. " but already have: " .. (UP[b] or "nil") .. " and " .. (DOWN[a] or "nil"))
@@ -17,6 +20,7 @@ local function addUpperLower(a, b, override)
 	end
 	DOWN[a] = b
 	UP[b] = a
+	return true
 end
 local function addLeftRight(a, b, override)
 	if (not override) and (RIGHT[a] ~= nil or LEFT[b] ~= nil) then
@@ -25,6 +29,7 @@ local function addLeftRight(a, b, override)
 	end
 	RIGHT[a] = b
 	LEFT[b] = a
+	return true
 end
 
 local function addUpwardChain(l, override)
@@ -35,7 +40,10 @@ local function addUpwardChain(l, override)
 	for i = 1, #l - 1 do
 		addUpperLower(l[i+1], l[i], override)
 	end
-	addUpperLower(l[1], l[#l], override)
+	if addUpperLower(l[1], l[#l], override) then
+		wraps[#wraps+1] = {dir = "DOWN", from = l[1], to = l[#l]}
+		wraps[#wraps+1] = {dir = "UP", from = l[#l], to = l[1]}
+	end
 end
 
 local function addRightwardChain(l, override)
@@ -46,7 +54,10 @@ local function addRightwardChain(l, override)
 	for i = 1, #l - 1 do
 		addLeftRight(l[i], l[i + 1], override)
 	end
-	addLeftRight(l[#l], l[1], override)
+	if addLeftRight(l[#l], l[1], override) then
+		wraps[#wraps+1] = {dir = "RIGHT", from = l[#l], to = l[1]}
+		wraps[#wraps+1] = {dir = "LEFT", from = l[1], to = l[#l]}
+	end
 end
 
 local function addGrid(g)
@@ -334,13 +345,43 @@ for _, transitionDict in pairs{UP, DOWN, LEFT, RIGHT} do
 end
 ]]
 
--- Return the transition table.
----@type TransitionTable
+------------------------------------------------------------------------
+-- Make the non-looping tables, by removing the links that close each ring.
+------------------------------------------------------------------------
+
+local LOOPING = {UP = UP, DOWN = DOWN, LEFT = LEFT, RIGHT = RIGHT}
+local NON_LOOPING = {}
+for dir, transitionDict in pairs(LOOPING) do
+	local copy = {}
+	for first, second in pairs(transitionDict) do
+		copy[first] = second
+	end
+	NON_LOOPING[dir] = copy
+end
+for _, wrap in pairs(wraps) do
+	-- Only remove it if it's still there; links overwritten later in this file are not wraps any more.
+	if LOOPING[wrap.dir][wrap.from] == wrap.to then
+		NON_LOOPING[wrap.dir][wrap.from] = nil
+	end
+end
+
+-- Return the transition tables.
+---@type { LOOPING: TransitionTable, NON_LOOPING: TransitionTable }
 return {
-	UP = UP,
-	DOWN = DOWN,
-	LEFT = LEFT,
-	RIGHT = RIGHT,
-	TAB_LEFT = {},
-	TAB_RIGHT = {},
+	LOOPING = {
+		UP = UP,
+		DOWN = DOWN,
+		LEFT = LEFT,
+		RIGHT = RIGHT,
+		TAB_LEFT = {},
+		TAB_RIGHT = {},
+	},
+	NON_LOOPING = {
+		UP = NON_LOOPING.UP,
+		DOWN = NON_LOOPING.DOWN,
+		LEFT = NON_LOOPING.LEFT,
+		RIGHT = NON_LOOPING.RIGHT,
+		TAB_LEFT = {},
+		TAB_RIGHT = {},
+	},
 }
