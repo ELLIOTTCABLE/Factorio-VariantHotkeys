@@ -23,6 +23,18 @@
 -- item. A variant may also name its anchor, e.g. `anchor = "fast-transport-belt"`; otherwise the anchor is its
 -- first item. Each item's tier is counted from the anchor: the anchor is tier 0, the item above it tier 1, the
 -- item below it tier -1. Variants in a family are lined up by tier, so their anchors sit level with each other.
+-- Items that are not in the game (e.g. Space Age items without Space Age) are left out as empty slots.
+--
+-- Instead of listing its items, a variant can ask the mod to find them when the game loads. These keys start
+-- with `from_`:
+--	{ from_upgrade_chain_for = "transport-belt" }   -- The item's upgrade chain, following each entity's next_upgrade
+--	                                                -- both ways. The named item is the anchor.
+--	{ from_module_category = "speed" }              -- All modules of that category, by module tier. The first is the anchor.
+--	{ from_item_filter = { { filter = "type", type = "repair-tool" } } }
+--	                                                -- All items matching an ItemPrototypeFilter array, by item order.
+--	                                                -- The first is the anchor.
+-- Hidden items are left out of all three. Any of them may also name an `anchor`. So a modded belt that upgrades
+-- into the yellow belt shows up below it, and a modded fifth tier shows up above turbo, without being listed.
 --
 -- From each family the following links are made:
 -- 1. Within each variant, UP goes to the next item above and DOWN to the next item below, skipping empty slots.
@@ -60,10 +72,11 @@ local function fromList(list, anchorPos)
 	return resolved
 end
 
--- Resolves a variant written as a list of items.
+-- Resolves a variant written as a list of items. Items not in the game become empty slots, so the others keep their tiers.
 local function resolveLiteral(spec)
-	local first, anchorPos
+	local list, first, anchorPos = {}, nil, nil
 	for pos = 1, #spec do
+		list[pos] = spec[pos] and prototypes.item[spec[pos]] ~= nil and spec[pos]
 		if spec[pos] then
 			first = first or pos
 			if spec[pos] == spec.anchor then anchorPos = pos end
@@ -72,7 +85,129 @@ local function resolveLiteral(spec)
 	if spec.anchor ~= nil and anchorPos == nil then
 		log("VariantHotkeys: anchor " .. tostring(spec.anchor) .. " is not in its variant, using the first item instead.")
 	end
-	return fromList(spec, anchorPos or first or 1)
+	return fromList(list, anchorPos or first or 1)
+end
+
+-- Whether item a sorts before item b, by order and then name.
+local function sortsBefore(a, b)
+	if a.order ~= b.order then return a.order < b.order end
+	return a.name < b.name
+end
+
+-- The name of the item that places this entity, if any.
+local function itemFor(entity)
+	local items = entity.items_to_place_this
+	return items and items[1] and items[1].name
+end
+
+-- For each entity name, the entity that upgrades into it. Built the first time it's needed.
+local upgradesInto = nil ---@type { [string]: LuaEntityPrototype }?
+local function lowerEntity(entity)
+	if upgradesInto == nil then
+		upgradesInto = {}
+		for _, lower in pairs(prototypes.entity) do
+			local upper = lower.next_upgrade
+			local lowerItem = upper and itemFor(lower)
+			if lowerItem and prototypes.item[lowerItem] then
+				-- If several entities upgrade into the same one, take the one whose item sorts first.
+				local current = upgradesInto[upper.name]
+				if current == nil or sortsBefore(prototypes.item[lowerItem], prototypes.item[itemFor(current)]) then
+					upgradesInto[upper.name] = lower
+				end
+			end
+		end
+	end
+	return upgradesInto[entity.name]
+end
+
+-- The upgrade chain through an item, low first, and the position of that item in it.
+local function upgradeChain(seed)
+	if prototypes.item[seed] == nil then return {}, 1 end
+	local visited = { [seed] = true }
+	-- Steps from an item's entity to the item of the entity given by step, if that item can be used.
+	local function follow(name, step)
+		local entity = prototypes.item[name].place_result
+		local other = entity and step(entity)
+		local otherName = other and itemFor(other)
+		local item = otherName and prototypes.item[otherName]
+		if item == nil or item.hidden or visited[otherName] then return nil end
+		visited[otherName] = true
+		return otherName
+	end
+	local above, below = {}, {}
+	local name = follow(seed, function(entity) return entity.next_upgrade end)
+	while name do
+		above[#above+1] = name
+		name = follow(name, function(entity) return entity.next_upgrade end)
+	end
+	name = follow(seed, lowerEntity)
+	while name do
+		below[#below+1] = name
+		name = follow(name, lowerEntity)
+	end
+	local list = {}
+	for i = #below, 1, -1 do list[#list+1] = below[i] end
+	list[#list+1] = seed
+	for _, n in ipairs(above) do list[#list+1] = n end
+	return list, #below + 1
+end
+
+-- All modules of a category, by tier and then name.
+local function modulesIn(category)
+	local modules = {}
+	for _, item in pairs(prototypes.get_item_filtered{ { filter = "type", type = "module" } }) do
+		if item.category == category and not item.hidden then modules[#modules+1] = item end
+	end
+	table.sort(modules, function(a, b)
+		if (a.tier or 0) ~= (b.tier or 0) then return (a.tier or 0) < (b.tier or 0) end
+		return a.name < b.name
+	end)
+	local list = {}
+	for i, item in ipairs(modules) do list[i] = item.name end
+	return list
+end
+
+-- All items matching a filter, by order and then name.
+local function itemsMatching(filter)
+	local ok, found = pcall(prototypes.get_item_filtered, filter)
+	if not ok then
+		log("VariantHotkeys: skipping a variant with an item filter the game rejected: " .. tostring(found))
+		return {}
+	end
+	local items = {}
+	for _, item in pairs(found) do
+		if not item.hidden then items[#items+1] = item end
+	end
+	table.sort(items, sortsBefore)
+	local list = {}
+	for i, item in ipairs(items) do list[i] = item.name end
+	return list
+end
+
+-- Resolves any variant spec.
+local function resolveVariant(spec)
+	local list, anchorPos
+	if spec.from_upgrade_chain_for ~= nil then
+		list, anchorPos = upgradeChain(spec.from_upgrade_chain_for)
+	elseif spec.from_module_category ~= nil then
+		list, anchorPos = modulesIn(spec.from_module_category), 1
+	elseif spec.from_item_filter ~= nil then
+		list, anchorPos = itemsMatching(spec.from_item_filter), 1
+	else
+		return resolveLiteral(spec)
+	end
+	if spec.anchor ~= nil then
+		local found
+		for pos, name in ipairs(list) do
+			if name == spec.anchor then found = pos end
+		end
+		if found then
+			anchorPos = found
+		elseif #list > 0 then
+			log("VariantHotkeys: anchor " .. tostring(spec.anchor) .. " is not in its variant, using the default anchor instead.")
+		end
+	end
+	return fromList(list, anchorPos)
 end
 
 -- Finds the item in a resolved variant to move to sideways from tier t.
@@ -119,7 +254,7 @@ local function evaluate(specs)
 		-- Only variants with items take part.
 		local variants = {}
 		for _, variantSpec in ipairs(spec.variants) do
-			local variant = resolveLiteral(variantSpec)
+			local variant = resolveVariant(variantSpec)
 			if variant.lo ~= nil then variants[#variants+1] = variant end
 		end
 
