@@ -1,18 +1,20 @@
--- THROWAWAY SKETCH: two experimental HUDs showing the neighbours of the held item after a hotkey press.
--- Remove this file, its `require` and its uses in control.lua, and the "hud-sketch" entries in data.lua, settings.lua and the locale, to remove it entirely.
+-- The Variants HUD: after a hotkey press, briefly shows the items that can be switched to from the one now held. Variants left and right, tiers above.
+-- The per-player setting VariantHotkeys-hud picks one of three forms:
 --
--- Sketch A ("cursor"): item icons drawn in the world around the mouse cursor with LuaRendering.
--- Sketch B ("quickbar"): a T of item slots above the quickbar. It is a normal GUI frame with its chrome hidden; hovering it for a moment shows the chrome
--- (title, drag handle, alignment guide), so the player can drag it into line with their quickbar.
+-- "quickbar" and "panel" are a T of item slots in a GUI frame whose chrome is hidden. Hovering it for a moment shows the chrome (title, drag handle),
+-- so it can be dragged; clicking an item in it switches to that item. "quickbar" sits above the quickbar and moves sideways to line up with the slot
+-- holding that kind of item, and has an alignment guide to drag it into place with. "panel" is a single small T that stays where it is put.
 --
--- NOTE: this ignores the "skip unresearched items" filtering entirely; it walks the unfiltered transition table.
+-- "cursor" draws item icons in the world around the mouse cursor with LuaRendering, including the tiers below.
+--
+-- NOTE: the HUD ignores the "skip unresearched items" filtering; it walks the unfiltered transition tables.
 
-local HudSketch = {}
+local Hud = {}
 
 -- Set by control.lua: called with (player, itemName) when the player clicks an item in the quickbar HUD.
-HudSketch.onPick = nil
--- Set by control.lua: given a player, returns the function HudSketch.show takes as tablesFor. Lets the HUD redraw itself without a hotkey press.
-HudSketch.tablesFor = nil
+Hud.onPick = nil
+-- Set by control.lua: given a player, returns the function Hud.show takes as tablesFor. Lets the HUD redraw itself without a hotkey press.
+Hud.tablesFor = nil
 
 ------------------------------------------------------------------------
 -- Tweakable constants.
@@ -21,7 +23,7 @@ HudSketch.tablesFor = nil
 -- How many neighbours to show in each direction.
 local STEPS = { LEFT = 3, RIGHT = 3, UP = 3, DOWN = 2 }
 
--- Sketch A (cursor). All distances and sizes are in tiles, the same for every kind of item, so the cross doesn't change size while cycling.
+-- The cursor form. All distances and sizes are in tiles, the same for every kind of item, so the cross doesn't change size while cycling.
 local CURSOR = {
 	first_offset = 1.8, -- Distance from the centre to the nearest neighbour's centre. Leaves half an icon of breathing room around the held ghost.
 	step = 1.1, -- Distance between successive neighbours.
@@ -35,11 +37,11 @@ local CURSOR = {
 	pixels_per_tile = 32, -- At zoom 1.
 }
 
--- Sketch B (quickbar). Sizes are in GUI units (pixels at display scale 1).
+-- The quickbar and panel forms. Sizes are in GUI units (pixels at display scale 1).
 local QUICKBAR = {
 	slot_size = 40, -- Width/height of one quickbar slot (style "slot_button" is size 40).
 	header_height = 28, -- Height reserved for the title row. Reserved even while it is hidden, so nothing shifts when it appears.
-	header_gap = 4, -- Space between the title row and the inset area.
+	header_gap = 8, -- Space between the title row and the inset area.
 	bar_gap = 4, -- The quickbar is two tables of slots side by side with this much space between them (core style "quick_bar_inner_panel", horizontal_spacing = 4).
 	guide_height = 20, -- Height of the alignment guide's half-slots.
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
@@ -60,15 +62,15 @@ local QUICKBAR = {
 		.. "It moves sideways to sit above whichever slot holds that kind of item.\n\n"
 		.. "To line it up with your quickbar: hover over this title bar, and a row of half-height slots appears below the window. "
 		.. "Drag the window until those cover the top half of your quickbar's top row.\n\n"
-		.. "If you'd rather it stayed in one place, turn off \"Line the HUD up with quickbar slots\" in the mod's settings.",
+		.. "If you'd rather it stayed in one place, set \"Variants HUD\" to \"Panel\" in the mod's settings.",
 	info_tooltip_free = "This shows the variants and tiers of the item in your cursor. Drag it wherever you like.\n\n"
-		.. "It can also sit above your quickbar and follow the slot holding that kind of item: turn on \"Line the HUD up with quickbar slots\" in the mod's settings.",
+		.. "It can also sit above your quickbar and follow the slot holding that kind of item: set \"Variants HUD\" to \"Above quickbar\" in the mod's settings.",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
 }
 
-local FRAME_NAME = "VariantHotkeys-hud-sketch"
+local FRAME_NAME = "VariantHotkeys-hud"
 -- Extra columns either side of the quickbar's own. On the left: room for neighbours spilling leftwards, then the imaginary "slot -1" used for items
 -- that aren't on the bar. On the right: room for neighbours spilling rightwards.
 local SPILL_COLUMNS = math.max(STEPS.LEFT, STEPS.RIGHT)
@@ -79,11 +81,11 @@ local LEFT_COLUMNS = SPILL_COLUMNS + 1
 ------------------------------------------------------------------------
 
 local function state(playerIndex)
-	storage.hud_sketch = storage.hud_sketch or {}
-	local s = storage.hud_sketch[playerIndex]
+	storage.hud = storage.hud or {}
+	local s = storage.hud[playerIndex]
 	if s == nil then
 		s = { renders = {}, expires = nil, mode = "tee" }
-		storage.hud_sketch[playerIndex] = s
+		storage.hud[playerIndex] = s
 	end
 	return s
 end
@@ -131,7 +133,7 @@ local function getFrame(player)
 	if player == nil or not player.valid then return nil end
 	local frame = player.gui.screen[FRAME_NAME]
 	if frame == nil or not frame.valid then return nil end
-	-- A frame saved by an earlier version of this sketch has a different layout inside; throw it away rather than trip over it.
+	-- A frame saved by an earlier version may have a different layout inside; throw it away rather than trip over it.
 	if frame.body == nil or frame.body.chrome == nil or frame.body.stage == nil or frame.body.guide == nil or frame.tags.size == nil then
 		frame.destroy()
 		return nil
@@ -155,7 +157,7 @@ local function clearAll(player, s)
 end
 
 ------------------------------------------------------------------------
--- Sketch A: cursor.
+-- The cursor form.
 ------------------------------------------------------------------------
 
 local DIRECTION_VECTORS = { LEFT = { -1, 0 }, RIGHT = { 1, 0 }, UP = { 0, -1 }, DOWN = { 0, 1 } }
@@ -252,7 +254,7 @@ local function redrawCursorAfterRotation(event, quarterTurns)
 end
 
 ------------------------------------------------------------------------
--- Sketch B: quickbar.
+-- The quickbar and panel forms.
 ------------------------------------------------------------------------
 
 local function slotItemName(slot)
@@ -469,12 +471,12 @@ end
 
 -- The positions this player has dragged the frame to, one per kind of layout: { matched = {x, y}, free = {x, y} }.
 local function storedLocations(playerIndex)
-	storage.hud_sketch_location = storage.hud_sketch_location or {}
-	local stored = storage.hud_sketch_location[playerIndex]
-	-- Earlier versions of this sketch stored a single bare position; start again rather than misread it.
+	storage.hud_location = storage.hud_location or {}
+	local stored = storage.hud_location[playerIndex]
+	-- Development versions stored a single bare position; start again rather than misread it.
 	if stored == nil or stored.x ~= nil then
 		stored = {}
-		storage.hud_sketch_location[playerIndex] = stored
+		storage.hud_location[playerIndex] = stored
 	end
 	return stored
 end
@@ -501,9 +503,9 @@ local function guessLocation(player, frame, rows, width, matched)
 	}
 end
 
-local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFamily)
+---@param matched boolean True for the "quickbar" form, which lines up with quickbar slots; false for the "panel" form.
+local function drawFrame(player, s, centreName, neighbours, tables, wholeFamily, matched)
 	local width = player.quick_bar_width or 10
-	local matched = player.mod_settings["VariantHotkeys-hud-sketch-match-quickbar"].value
 	local rows, sectors, columns, anchorColumn = 1, nil, nil, nil
 	if matched then
 		local foundSlot
@@ -527,8 +529,6 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	end
 	local layoutKey = (matched and "matched" or "free") .. columns
 	local slot = QUICKBAR.slot_size
-	-- The "always show as a panel" setting is for testing the panel without relying on hover detection.
-	if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then s.mode = "panel" end
 	local panel = s.mode == "panel"
 
 	local frame = getFrame(player)
@@ -584,9 +584,9 @@ end
 local function draw(player, s, tablesFor, cursor, direction, ttl)
 	clearRenders(s)
 
-	local mode = player.mod_settings["VariantHotkeys-hud-sketch"].value
+	local mode = player.mod_settings["VariantHotkeys-hud"].value
 	local name = heldItemName(player)
-	if mode == "none" or not validItem(name) then
+	if mode == "off" or not validItem(name) then
 		clearAll(player, s)
 		s.shownName = nil
 		return false
@@ -608,14 +608,14 @@ local function draw(player, s, tablesFor, cursor, direction, ttl)
 		neighbours[key] = list
 	end
 
-	if mode == "cursor" or mode == "both" then
+	if mode == "cursor" then
 		drawCursor(player, s, neighbours, ttl, name, cursor, direction)
 		s.cursorLast = { name = name, neighbours = neighbours }
 	else
 		s.cursorLast = nil
 	end
-	if mode == "quickbar" or mode == "both" then
-		drawQuickbar(player, s, name, neighbours, tables, wholeFamily)
+	if mode == "quickbar" or mode == "panel" then
+		drawFrame(player, s, name, neighbours, tables, wholeFamily, mode == "quickbar")
 	else
 		clearFrame(player, s)
 	end
@@ -626,14 +626,14 @@ end
 ---@param player LuaPlayer
 ---@param tablesFor fun(itemName: string): table, boolean
 ---@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
-function HudSketch.show(player, tablesFor, event)
+function Hud.show(player, tablesFor, event)
 	if player == nil or not player.valid then return end
 	local s = state(player.index)
 	if event ~= nil and event.cursor_position ~= nil then
 		s.lastCursor = { position = { x = event.cursor_position.x, y = event.cursor_position.y }, direction = event.cursor_direction }
 	end
 	local last = s.lastCursor
-	local ttl = player.mod_settings["VariantHotkeys-hud-sketch-ticks"].value
+	local ttl = player.mod_settings["VariantHotkeys-hud-ticks"].value
 	if draw(player, s, tablesFor, last and last.position, last and last.direction, ttl) then
 		s.ttl = ttl
 		s.expires = game.tick + ttl
@@ -643,15 +643,15 @@ end
 -- While a HUD is showing, follow the cursor: if the player comes to hold a different item by any other means (pipette, quickbar, inventory), redraw
 -- for that item. This does not restart the timeout; only the mod's own hotkeys do.
 script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
-	if HudSketch.tablesFor == nil or storage.hud_sketch == nil then return end
-	local s = storage.hud_sketch[event.player_index]
+	if Hud.tablesFor == nil or storage.hud == nil then return end
+	local s = storage.hud[event.player_index]
 	if s == nil or s.expires == nil or s.expires <= event.tick then return end
 	local player = game.get_player(event.player_index)
 	if player == nil then return end
 	-- This event also fires when only the count changes (every belt placed), so do nothing unless the item itself is different.
 	if heldItemName(player) == s.shownName then return end
 	local last = s.lastCursor
-	draw(player, s, HudSketch.tablesFor(player), last and last.position, last and last.direction, s.expires - event.tick)
+	draw(player, s, Hud.tablesFor(player), last and last.position, last and last.direction, s.expires - event.tick)
 end)
 
 -- Is this GUI element part of our frame?
@@ -709,15 +709,15 @@ script.on_event(defines.events.on_gui_click, function(event)
 	local element = event.element
 	if element == nil or not element.valid or element.get_mod() ~= script.mod_name then return end
 	local name = element.tags and element.tags.VariantHotkeys_hud_item
-	if name == nil or HudSketch.onPick == nil then return end
+	if name == nil or Hud.onPick == nil then return end
 	local player = game.get_player(event.player_index)
-	if player ~= nil then HudSketch.onPick(player, name) end
+	if player ~= nil then Hud.onPick(player, name) end
 end)
 
 script.on_nth_tick(5, function(event)
-	if storage.hud_sketch == nil then return end
+	if storage.hud == nil then return end
 	local tick = event.tick
-	for playerIndex, s in pairs(storage.hud_sketch) do
+	for playerIndex, s in pairs(storage.hud) do
 		if s.expires ~= nil then
 			local player = game.get_player(playerIndex)
 			local frame = getFrame(player)
@@ -727,10 +727,6 @@ script.on_nth_tick(5, function(event)
 					s.guideHideAt = nil
 					s.overHandle = false
 					frame.body.guide.visible = false
-				end
-				if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then
-					-- Testing aid: keep the panel up until the setting is turned off.
-					s.expires = tick + (s.ttl or 90)
 				end
 				if s.inside then
 					-- The mouse is over the HUD: keep it, and after a moment show the chrome.
@@ -752,12 +748,12 @@ script.on_nth_tick(5, function(event)
 	end
 end)
 
-script.on_event("VariantHotkeys-hud-sketch-rotate", function(event) redrawCursorAfterRotation(event, 1) end)
-script.on_event("VariantHotkeys-hud-sketch-reverse-rotate", function(event) redrawCursorAfterRotation(event, -1) end)
+script.on_event("VariantHotkeys-hud-rotate", function(event) redrawCursorAfterRotation(event, 1) end)
+script.on_event("VariantHotkeys-hud-reverse-rotate", function(event) redrawCursorAfterRotation(event, -1) end)
 
 script.on_event(defines.events.on_player_removed, function(event)
-	if storage.hud_sketch ~= nil then storage.hud_sketch[event.player_index] = nil end
-	if storage.hud_sketch_location ~= nil then storage.hud_sketch_location[event.player_index] = nil end
+	if storage.hud ~= nil then storage.hud[event.player_index] = nil end
+	if storage.hud_location ~= nil then storage.hud_location[event.player_index] = nil end
 end)
 
-return HudSketch
+return Hud

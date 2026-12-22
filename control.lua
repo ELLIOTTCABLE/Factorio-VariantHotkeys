@@ -1,7 +1,7 @@
 local HandmadeModes = require("control/handmade-arrangement")
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
 require("control/legacy-settings") -- Carries over players' choice from the old Mode setting.
-local HudSketch = require("control/hud-sketch")
+local Hud = require("control/hud")
 
 ------------------------------------------------------------------------
 -- Functions to change held item/ghost.
@@ -129,7 +129,7 @@ end
 
 
 ------------------------------------------------------------------------
--- Sketch HUD glue; see control/hud-sketch.lua.
+-- The Variants HUD; see control/hud.lua.
 ------------------------------------------------------------------------
 
 -- Which tables the HUD reads for a given held item, and whether they are Handmade ones. Always the non-looping tables, so short rings don't show the same item on both sides.
@@ -144,16 +144,16 @@ local function hudTablesFor(player)
 	end
 end
 
-HudSketch.tablesFor = hudTablesFor
+Hud.tablesFor = hudTablesFor
 
 -- Clicking an item in the quickbar HUD switches to it, like a hotkey press would.
-HudSketch.onPick = function(player, itemName)
+Hud.onPick = function(player, itemName)
 	if prototypes.item[itemName] == nil then return end
 	local held = getPlayerHeldItem(player)
 	local quality = nil
 	if held ~= nil and player.mod_settings["VariantHotkeys-keep-held-quality"].value then quality = held.quality end
 	switchToItemOrGhost(player, { name = itemName, quality = quality })
-	HudSketch.show(player, hudTablesFor(player), nil)
+	Hud.show(player, hudTablesFor(player), nil)
 end
 
 ------------------------------------------------------------------------
@@ -219,8 +219,8 @@ local function handleEvent(event, transitionKey)
 			end
 		end)
 	end
-	-- Sketch HUD: show the neighbours of whatever is now held.
-	HudSketch.show(player, hudTablesFor(player), event)
+	-- Show the neighbours of whatever is now held.
+	Hud.show(player, hudTablesFor(player), event)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch

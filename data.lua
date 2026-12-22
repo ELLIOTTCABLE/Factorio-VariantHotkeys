@@ -43,18 +43,18 @@ data:extend({
 	},
 })
 
--- Sketch HUD: hear about the game's own rotate keys, so the cursor HUD can stay put when the held building is rotated. These follow whatever the player
+-- Variants HUD: hear about the game's own rotate keys, so the cursor HUD can stay put when the held building is rotated. These follow whatever the player
 -- has bound to rotate; they are not separate keybindings and don't appear in the controls menu.
 data:extend({
 	{
 		type = "custom-input",
-		name = "VariantHotkeys-hud-sketch-rotate",
+		name = "VariantHotkeys-hud-rotate",
 		key_sequence = "",
 		linked_game_control = "rotate",
 	},
 	{
 		type = "custom-input",
-		name = "VariantHotkeys-hud-sketch-reverse-rotate",
+		name = "VariantHotkeys-hud-reverse-rotate",
 		key_sequence = "",
 		linked_game_control = "reverse-rotate",
 	},

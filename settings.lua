@@ -42,37 +42,23 @@ data:extend{
         setting_type = "runtime-per-user",
         default_value = true,
     },
-    -- Sketch HUD settings; see control/hud-sketch.lua.
+    -- The Variants HUD; see control/hud.lua.
     {
-        order = "z-a",
-        name = "VariantHotkeys-hud-sketch",
+        order = "e",
+        name = "VariantHotkeys-hud",
         type = "string-setting",
         setting_type = "runtime-per-user",
-        allowed_values = {"none", "cursor", "quickbar", "both"},
+        allowed_values = {"off", "quickbar", "panel", "cursor"},
         default_value = "quickbar",
     },
     {
-        order = "z-b",
-        name = "VariantHotkeys-hud-sketch-ticks",
+        order = "f",
+        name = "VariantHotkeys-hud-ticks",
         type = "int-setting",
         setting_type = "runtime-per-user",
         default_value = 90,
         minimum_value = 10,
         maximum_value = 600,
-    },
-    {
-        order = "z-ab",
-        name = "VariantHotkeys-hud-sketch-match-quickbar",
-        type = "bool-setting",
-        setting_type = "runtime-per-user",
-        default_value = true,
-    },
-    {
-        order = "z-c",
-        name = "VariantHotkeys-hud-sketch-force-panel",
-        type = "bool-setting",
-        setting_type = "runtime-per-user",
-        default_value = false,
     },
     -- Legacy: the old Mode setting, kept hidden so players' existing choice can be carried over to the new settings. The mod never writes it. See control/legacy-settings.lua.
     {
