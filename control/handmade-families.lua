@@ -17,11 +17,11 @@ end
 
 ---@type Family[]
 return {
-	-- Belts, splitters, undergrounds.
+	-- Belts, splitters, undergrounds. Taken from the upgrade chains, so modded tiers are included.
 	{ id = "belts", variants = {
-		{ "transport-belt", "fast-transport-belt", "express-transport-belt", "turbo-transport-belt" },
-		{ "underground-belt", "fast-underground-belt", "express-underground-belt", "turbo-underground-belt" },
-		{ "splitter", "fast-splitter", "express-splitter", "turbo-splitter" },
+		{ from_upgrade_chain_for = "transport-belt" },
+		{ from_upgrade_chain_for = "underground-belt" },
+		{ from_upgrade_chain_for = "splitter" },
 	} },
 
 	-- Circuits
@@ -101,11 +101,11 @@ return {
 	tiers("labs", { "lab", "biolab" }),
 	row("labs-side", { "lab", "biolab" }),
 
-	-- Drills, furnaces, assemblers
+	-- Drills, furnaces, assemblers. Drills and furnaces are listed, since other mods often change their upgrades.
 	{ id = "machines", variants = {
 		{ "burner-mining-drill", "electric-mining-drill", "big-mining-drill" },
 		{ "stone-furnace", "steel-furnace", "electric-furnace" },
-		{ "assembling-machine-1", "assembling-machine-2", "assembling-machine-3" },
+		{ from_upgrade_chain_for = "assembling-machine-1" },
 	} },
 	row("planet-machines", { "assembling-machine-3", "foundry", "biochamber", "electromagnetic-plant", "cryogenic-plant" }, {
 		{ from = "foundry", dir = "DOWN", to = "electric-furnace" },
@@ -239,12 +239,12 @@ return {
 
 	tiers("lightning", { "lightning-rod", "lightning-collector" }),
 
-	-- Modules
+	-- Modules, by category, so modded modules are included.
 	{ id = "modules", variants = {
-		{ "speed-module", "speed-module-2", "speed-module-3" },
-		{ "efficiency-module", "efficiency-module-2", "efficiency-module-3" },
-		{ "productivity-module", "productivity-module-2", "productivity-module-3" },
-		{ "quality-module", "quality-module-2", "quality-module-3" },
+		{ from_module_category = "speed" },
+		{ from_module_category = "efficiency" },
+		{ from_module_category = "productivity" },
+		{ from_module_category = "quality" },
 	} },
 
 	-- Combat
