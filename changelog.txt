@@ -7,8 +7,9 @@ Date: 2026-12-21
     - Split the Mode setting into Arrangement and a separate "Loop around at the ends" toggle. Handmade arrangement can now be non-looping too. Your previous Mode choice is carried over.
     - Handmade arrangement now skips items that aren't in the game (e.g. with Quality or Recycler disabled), and unresearched items when Factoriopedia hides them.
     - Added settings to keep the quality of the held item, and to match the quality of the hovered entity. Both enabled by default.
-    - Added Hybrid arrangement, which uses the Handmade arrangement for the items it covers and the Factoriopedia arrangement for everything else.
+    - Added Hybrid arrangement, which uses the Handmade arrangement for any items with custom config, and the Factoriopedia arrangement for everything else.
     - Handmade arrangement now picks up belt, underground, splitter, assembling machine and module tiers added by other mods.
+    - Handmade arrangement has been refactored to be more data-driven (but the resulting layout is retained in the default config, so your muscle-memory should survive), including support for base-game ItemPrototypeFilters.
     - Other mods can add their own families of items to the Handmade arrangement, or change the built-in ones, with a "VariantHotkeys.families" mod-data prototype.
   Changes:
     - Hovering over an entity of higher quality now gives you an item of that quality; previously this always gave normal quality.
