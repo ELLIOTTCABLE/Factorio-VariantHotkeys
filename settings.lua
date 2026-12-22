@@ -60,24 +60,6 @@ data:extend{
         minimum_value = 10,
         maximum_value = 600,
     },
-    {
-        order = "z-c",
-        name = "VariantHotkeys-hud-sketch-nudge-x",
-        type = "int-setting",
-        setting_type = "runtime-per-user",
-        default_value = 0,
-        minimum_value = -2000,
-        maximum_value = 2000,
-    },
-    {
-        order = "z-d",
-        name = "VariantHotkeys-hud-sketch-nudge-y",
-        type = "int-setting",
-        setting_type = "runtime-per-user",
-        default_value = 0,
-        minimum_value = -2000,
-        maximum_value = 2000,
-    },
     -- Legacy: the old Mode setting, kept hidden so players' existing choice can be carried over to the new settings. The mod never writes it. See control/legacy-settings.lua.
     {
         order = "a",

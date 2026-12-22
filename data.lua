@@ -42,3 +42,15 @@ data:extend({
 		order = "f",
 	},
 })
+
+-- Sketch HUD: lets control/hud-sketch.lua see where left clicks land on screen, to learn where the quickbar is. Does not consume the click.
+data:extend({
+	{
+		type = "custom-input",
+		name = "VariantHotkeys-hud-sketch-click",
+		key_sequence = "mouse-button-1",
+		consuming = "none",
+		hidden = true,
+		order = "z",
+	},
+})

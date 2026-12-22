@@ -17,7 +17,7 @@ local STEPS = { LEFT = 3, RIGHT = 3, UP = 3, DOWN = 2 }
 
 -- Sketch A (cursor). All distances and sizes are in tiles, the same for every kind of item, so the cross doesn't change size while cycling.
 local CURSOR = {
-	first_offset = 1.3, -- Distance from the centre to the nearest neighbour's centre.
+	first_offset = 1.8, -- Distance from the centre to the nearest neighbour's centre. Leaves half an icon of breathing room around the held ghost.
 	step = 1.1, -- Distance between successive neighbours.
 	icon_size = 1.0, -- Width/height of the nearest icon.
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
@@ -26,11 +26,12 @@ local CURSOR = {
 	bar_sprite = "utility/white_square",
 	bar_colour = 0.12, -- Grey level of the bar (0 = black, 1 = white).
 	bar_alpha = 0.55, -- Opacity where the bar touches the centre square.
-	bar_start = 0.55, -- Where the bar starts, measured from the centre. Leaves the centre tile clear.
+	bar_start = 1.05, -- Where the bar starts, measured from the centre. Leaves the centre tile, and a margin for ghosts that overhang it, clear.
 	bar_thickness = 1.1,
 	bar_slices = 12, -- The fade is drawn as this many strips of decreasing opacity.
 	far_north = 100000, -- For buildings: how far north (tiles) the fixed point the sprites face is. This is what stops the cross turning when the building is rotated.
-	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
+	render_layer = "226", -- Icons: the "cursor" layer, the highest named one.
+	bar_render_layer = "225", -- Bars: one layer below, so a bar can never be drawn over an icon (within one layer the game picks the order itself).
 	-- For items that aren't placed in the world, the game draws the held icon with its top-left corner at the mouse pointer, and mods can't ask where. Measured from a screenshot, so a GUESS.
 	item_centre_px = { 16, 18 }, -- From the pointer tip to the centre of the held icon (right, down), in pixels.
 	pixels_per_tile = 32, -- At zoom 1.
@@ -46,7 +47,7 @@ local QUICKBAR = {
 	frame_style = "invisible_frame", -- Borderless frame from core style.lua. Try "frame" or "quick_bar_slot_window_frame" for a visible background.
 	cell_style = "slot_button",
 	centre_style = "yellow_slot_button",
-	-- Also tweakable in-game: per-player settings VariantHotkeys-hud-sketch-nudge-x / -nudge-y (pixels, added at the end).
+	-- The guesses above are only used until the position has been learned from the player's own clicks on the quickbar; see "Calibration" below.
 }
 
 local FRAME_NAME = "VariantHotkeys-hud-sketch"
@@ -164,7 +165,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 		lock.expires = game.tick + ttl
 	end
 
-	local function draw(sprite, ox, oy, width, height, tint)
+	local function draw(sprite, ox, oy, width, height, tint, layer)
 		local args = {
 			sprite = sprite,
 			surface = player.surface,
@@ -172,7 +173,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 			sprite_width = width,
 			sprite_height = height,
 			tint = tint,
-			render_layer = CURSOR.render_layer,
+			render_layer = layer or CURSOR.render_layer,
 			time_to_live = ttl,
 		}
 		if buildable then
@@ -203,7 +204,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 					local along, across = slice, CURSOR.bar_thickness
 					local width, height = along, across
 					if v[1] == 0 then width, height = across, along end
-					draw(CURSOR.bar_sprite, baseX + v[1] * dist, baseY + v[2] * dist, width, height, { r = c, g = c, b = c, a = a })
+					draw(CURSOR.bar_sprite, baseX + v[1] * dist, baseY + v[2] * dist, width, height, { r = c, g = c, b = c, a = a }, CURSOR.bar_render_layer)
 				end
 			end
 		end
@@ -297,6 +298,60 @@ local function addCell(tbl, name, isCentre)
 	end
 end
 
+------------------------------------------------------------------------
+-- Calibration: learn where the quickbar is on screen.
+--
+-- Mods can't ask where the quickbar is. But when the player clicks a quickbar slot, we see the click's screen position (from a custom input bound to the
+-- left mouse button) and, straight after, which item landed in the cursor. If that item is in exactly one visible quickbar slot, the click was somewhere
+-- inside that slot, which bounds the bar's position to within one slot. Every further click narrows the bounds.
+------------------------------------------------------------------------
+
+local function calibrationKey(player)
+	local res = player.display_resolution
+	return res.width .. "x" .. res.height .. "@" .. tostring(player.display_scale)
+end
+
+-- Returns the player's calibration for the current resolution and scale, or nil. With create = true, makes an empty one.
+local function calibration(player, create)
+	storage.hud_sketch_calibration = storage.hud_sketch_calibration or {}
+	local cal = storage.hud_sketch_calibration[player.index]
+	local key = calibrationKey(player)
+	if cal ~= nil and cal.key ~= key then cal = nil end
+	if cal == nil and create then
+		cal = { key = key, x = nil, rows = {} }
+		storage.hud_sketch_calibration[player.index] = cal
+	end
+	return cal
+end
+
+-- Narrows a { lo, hi } interval with a new one; if they don't overlap (something moved), starts again from the new one.
+local function narrow(old, lo, hi)
+	if old == nil then return { lo = lo, hi = hi } end
+	local newLo, newHi = math.max(old.lo, lo), math.min(old.hi, hi)
+	if newLo > newHi then return { lo = lo, hi = hi } end
+	return { lo = newLo, hi = newHi }
+end
+
+local function learnFromClick(player, x, y, itemName)
+	local width = player.quick_bar_width or 10
+	local foundRow, foundSlot, count = nil, nil, 0
+	for row = 1, QUICKBAR.max_rows do
+		local page = player.get_active_quick_bar_page(row)
+		if page == nil then break end
+		for slot = 1, width do
+			if slotItemName(player.get_quick_bar_slot(page, slot)) == itemName then
+				foundRow, foundSlot, count = row, slot, count + 1
+			end
+		end
+	end
+	if count ~= 1 then return end -- Not on the bar, or ambiguous.
+	local pitch = QUICKBAR.slot_size * (player.display_scale or 1)
+	local cal = calibration(player, true)
+	-- The click was inside the slot, so the left edge of slot 1 is between (x - slot * pitch) and (x - (slot - 1) * pitch). Same idea for the row's top edge.
+	cal.x = narrow(cal.x, x - foundSlot * pitch, x - (foundSlot - 1) * pitch)
+	cal.rows[foundRow] = narrow(cal.rows[foundRow], y - pitch, y)
+end
+
 local function drawQuickbar(player, centreName, neighbours, tables)
 	local width = player.quick_bar_width or 10
 	local rows, _, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName))
@@ -306,21 +361,32 @@ local function drawQuickbar(player, centreName, neighbours, tables)
 	local scale = player.display_scale or 1
 	local res = player.display_resolution
 	local slot = QUICKBAR.slot_size * scale
-	local gap = QUICKBAR.half_gap * scale
-	local blockWidth = width * slot + gap
-	local blockLeft = (res.width - blockWidth) / 2 + QUICKBAR.left_offset * scale
-	local colX = blockLeft + (columnIndex - 1) * slot
-	if columnIndex > width / 2 then colX = colX + gap end
-	local topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
+	local colX, topRowY
+	local cal = calibration(player, false)
+	if cal ~= nil and cal.x ~= nil and next(cal.rows) ~= nil then
+		-- Learned position: the middle of what the clicks allow. The top row is the highest one the player has clicked in.
+		colX = (cal.x.lo + cal.x.hi) / 2 + (columnIndex - 1) * slot
+		for _, interval in pairs(cal.rows) do
+			local y = (interval.lo + interval.hi) / 2
+			if topRowY == nil or y < topRowY then topRowY = y end
+		end
+	else
+		-- Not learned yet: guess.
+		local gap = QUICKBAR.half_gap * scale
+		local blockWidth = width * slot + gap
+		local blockLeft = (res.width - blockWidth) / 2 + QUICKBAR.left_offset * scale
+		colX = blockLeft + (columnIndex - 1) * slot
+		if columnIndex > width / 2 then colX = colX + gap end
+		topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
+	end
 	local centreY = topRowY - slot -- Centre cell sits one row above the topmost quickbar row.
 
 	local upCount = STEPS.UP
 	local downCount = inBar and 0 or STEPS.DOWN
 	local side = math.max(STEPS.LEFT, STEPS.RIGHT)
 
-	local frameX = colX - side * slot + (tonumber(player.mod_settings["VariantHotkeys-hud-sketch-nudge-x"].value) or 0)
-	local frameY = centreY - upCount * slot + (tonumber(player.mod_settings["VariantHotkeys-hud-sketch-nudge-y"].value) or 0)
-
+	local frameX = colX - side * slot
+	local frameY = centreY - upCount * slot
 	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.frame_style }
 	frame.ignored_by_interaction = true
 	frame.location = { x = math.floor(frameX), y = math.floor(frameY) }
@@ -384,6 +450,24 @@ function HudSketch.show(player, tablesFor, event)
 	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours, tables) end
 	s.expires = game.tick + ttl
 end
+
+-- Calibration events: remember each left click, and if the cursor's item changes straight after it with no window open, treat it as a quickbar click.
+script.on_event("VariantHotkeys-hud-sketch-click", function(event)
+	local loc = event.cursor_display_location
+	if loc == nil then return end
+	state(event.player_index).click = { tick = event.tick, x = loc.x or loc[1], y = loc.y or loc[2] }
+end)
+
+script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
+	local s = state(event.player_index)
+	local click = s.click
+	if click == nil or event.tick - click.tick > 2 then return end
+	s.click = nil
+	local player = game.get_player(event.player_index)
+	if player == nil or player.opened_gui_type ~= defines.gui_type.none then return end
+	local name = heldItemName(player)
+	if name ~= nil then learnFromClick(player, click.x, click.y, name) end
+end)
 
 script.on_nth_tick(10, function(event)
 	if storage.hud_sketch == nil then return end
