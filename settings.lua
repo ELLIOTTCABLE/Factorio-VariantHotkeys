@@ -60,6 +60,13 @@ data:extend{
         minimum_value = 10,
         maximum_value = 600,
     },
+    {
+        order = "z-c",
+        name = "VariantHotkeys-hud-sketch-force-panel",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = false,
+    },
     -- Legacy: the old Mode setting, kept hidden so players' existing choice can be carried over to the new settings. The mod never writes it. See control/legacy-settings.lua.
     {
         order = "a",

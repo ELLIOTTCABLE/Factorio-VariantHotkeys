@@ -320,13 +320,10 @@ local function applyMode(frame, panel)
 	body.header.title.visible = panel
 	body.header.drag.visible = panel
 	body.bottom.guide.visible = panel
-	-- While only the T shows, everything but the item buttons lets clicks through to the world. As a panel, it behaves as a panel.
-	frame.ignored_by_interaction = not panel
-	body.ignored_by_interaction = not panel
+	-- While only the T shows, the empty parts let clicks through to the world. As a panel, it behaves as a panel.
+	-- Only leaf elements are made click-through. EXPERIMENT: the containers (frame, body, grid, bottom) used to be click-through too, and hovering the item
+	-- buttons then did nothing; the suspicion is that a click-through container makes everything inside it click-through as well.
 	body.header.ignored_by_interaction = not panel
-	body.grid.ignored_by_interaction = not panel
-	body.bottom.ignored_by_interaction = not panel
-	body.bottom.down.ignored_by_interaction = not panel
 	for _, parent in pairs{ body.grid, body.bottom, body.bottom.down } do
 		for _, child in pairs(parent.children) do
 			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
@@ -421,6 +418,8 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	local columns = LEFT_COLUMNS + width + side
 	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
 	local slot = QUICKBAR.slot_size
+	-- The "always show as a panel" setting is for testing the panel without relying on hover detection.
+	if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then s.mode = "panel" end
 	local panel = s.mode == "panel"
 
 	local frame = getFrame(player)
@@ -522,8 +521,17 @@ local function isOurs(element)
 	return false
 end
 
+-- DIAGNOSTIC: writes one line to factorio-current.log per GUI event on the HUD, so we can see which events the game actually sends.
+local function trace(what, event)
+	local element = event.element
+	local described = "?"
+	if element ~= nil and element.valid then described = element.type .. " '" .. (element.name or "") .. "'" end
+	log("VariantHotkeys hud-sketch: " .. what .. " " .. described .. " tick " .. event.tick)
+end
+
 script.on_event(defines.events.on_gui_hover, function(event)
 	if not isOurs(event.element) then return end
+	trace("hover", event)
 	local s = state(event.player_index)
 	s.inside = true
 	s.insideSince = s.insideSince or event.tick
@@ -532,6 +540,7 @@ end)
 
 script.on_event(defines.events.on_gui_leave, function(event)
 	if not isOurs(event.element) then return end
+	trace("leave", event)
 	local s = state(event.player_index)
 	s.inside = false
 	s.leftAt = event.tick
@@ -548,6 +557,7 @@ end)
 script.on_event(defines.events.on_gui_click, function(event)
 	local element = event.element
 	if element == nil or not element.valid or element.get_mod() ~= script.mod_name then return end
+	trace("click", event)
 	local name = element.tags and element.tags.VariantHotkeys_hud_item
 	if name == nil or HudSketch.onPick == nil then return end
 	local player = game.get_player(event.player_index)
@@ -562,6 +572,10 @@ script.on_nth_tick(5, function(event)
 			local player = game.get_player(playerIndex)
 			local frame = getFrame(player)
 			if frame ~= nil then
+				if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then
+					-- Testing aid: keep the panel up until the setting is turned off.
+					s.expires = tick + (s.ttl or 90)
+				end
 				if s.inside and tick - (s.lastHeard or tick) > QUICKBAR.stale_after then
 					s.inside = false
 					s.leftAt = tick
