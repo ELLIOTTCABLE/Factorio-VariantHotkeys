@@ -15,21 +15,24 @@ local HudSketch = {}
 -- How many neighbours to show in each direction.
 local STEPS = { LEFT = 3, RIGHT = 3, UP = 3, DOWN = 2 }
 
--- Sketch A (cursor). Distances are in "units": for buildings one unit is one tile; for other items one unit is the on-screen size of the held item's icon.
+-- Sketch A (cursor). All distances and sizes are in tiles, the same for every kind of item, so the cross doesn't change size while cycling.
 local CURSOR = {
 	first_offset = 1.3, -- Distance from the centre to the nearest neighbour's centre.
 	step = 1.1, -- Distance between successive neighbours.
 	icon_size = 1.0, -- Width/height of the nearest icon.
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
 	alpha = { 0.9, 0.6, 0.4 }, -- Icon opacity per step.
-	background_sprite = "utility/entity_info_dark_background", -- The dark square the game draws behind alt-mode icons.
-	background_size = 1.15, -- Background size relative to its icon.
-	background_alpha = { 0.45, 0.3, 0.15 }, -- Background opacity per step; fades out towards the ends.
+	-- Background: one bar per direction behind the icons, strongest next to the (empty) centre square and fading to nothing at the far end.
+	bar_sprite = "utility/white_square",
+	bar_colour = 0.12, -- Grey level of the bar (0 = black, 1 = white).
+	bar_alpha = 0.55, -- Opacity where the bar touches the centre square.
+	bar_start = 0.55, -- Where the bar starts, measured from the centre. Leaves the centre tile clear.
+	bar_thickness = 1.1,
+	bar_slices = 12, -- The fade is drawn as this many strips of decreasing opacity.
 	far_north = 100000, -- For buildings: how far north (tiles) the fixed point the sprites face is. This is what stops the cross turning when the building is rotated.
 	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
-	-- For items that aren't placed in the world, the game draws the held icon beside the mouse pointer, and mods can't ask where. These are GUESSES, in pixels at display scale 1.
-	item_icon_px = 32, -- Size of the held item's icon.
-	item_centre_px = { 18, 18 }, -- From the pointer tip to the centre of the held icon (right, down).
+	-- For items that aren't placed in the world, the game draws the held icon with its top-left corner at the mouse pointer, and mods can't ask where. Measured from a screenshot, so a GUESS.
+	item_centre_px = { 16, 18 }, -- From the pointer tip to the centre of the held icon (right, down), in pixels.
 	pixels_per_tile = 32, -- At zoom 1.
 }
 
@@ -120,27 +123,55 @@ end
 
 local DIRECTION_VECTORS = { LEFT = { -1, 0 }, RIGHT = { 1, 0 }, UP = { 0, -1 }, DOWN = { 0, 1 } }
 
+-- Our own estimate of where the game snaps a building of this item to, given the raw cursor position. Only used to keep the cross still; see drawCursor.
+local function snappedCentre(proto, pos, direction)
+	local w, h = 1, 1
+	local entity = proto.place_result
+	if entity ~= nil then
+		w, h = entity.tile_width or 1, entity.tile_height or 1
+		if direction == defines.direction.east or direction == defines.direction.west then w, h = h, w end
+	end
+	local function snap(v, size)
+		if size % 2 == 1 then return math.floor(v) + 0.5 end -- Odd sizes centre on a tile.
+		return math.floor(v + 0.5) -- Even sizes centre on a tile corner.
+	end
+	return { x = snap(pos.x, w), y = snap(pos.y, h) }
+end
+
 local function drawCursor(player, s, neighbours, ttl, centreName, event)
 	local proto = prototypes.item[centreName]
+	local cursor = event and event.cursor_position
 	-- Buildings and tiles: centre on the game's grid-snapped build position. Everything else: centre on the held icon beside the mouse pointer.
-	local buildable = proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil)
-		and event ~= nil and event.cursor_position ~= nil
-	local unit, centreX, centreY = 1, 0, 0
+	local buildable = proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil) and cursor ~= nil
+	local baseX, baseY = 0, 0
 	if not buildable then
-		local tilesPerPixel = (player.display_scale or 1) / (CURSOR.pixels_per_tile * (player.zoom or 1))
-		unit = CURSOR.item_icon_px * tilesPerPixel
-		centreX = CURSOR.item_centre_px[1] * tilesPerPixel
-		centreY = CURSOR.item_centre_px[2] * tilesPerPixel
+		local tilesPerPixel = 1 / (CURSOR.pixels_per_tile * (player.zoom or 1))
+		baseX = CURSOR.item_centre_px[1] * tilesPerPixel
+		baseY = CURSOR.item_centre_px[2] * tilesPerPixel
 	end
 
-	local function draw(sprite, ox, oy, size, a)
+	-- Keep the cross where it first appeared for as long as the mouse hasn't moved. Otherwise it would shift by half a tile whenever the next item snaps differently (odd/even sizes, or building vs plain item).
+	if cursor ~= nil then
+		local centre = buildable and snappedCentre(proto, cursor, event.cursor_direction) or { x = cursor.x + baseX, y = cursor.y + baseY }
+		local lock = s.lock
+		if lock ~= nil and lock.expires >= game.tick and lock.cursor.x == cursor.x and lock.cursor.y == cursor.y then
+			baseX = baseX + (lock.centre.x - centre.x)
+			baseY = baseY + (lock.centre.y - centre.y)
+		else
+			lock = { cursor = { x = cursor.x, y = cursor.y }, centre = centre }
+			s.lock = lock
+		end
+		lock.expires = game.tick + ttl
+	end
+
+	local function draw(sprite, ox, oy, width, height, tint)
 		local args = {
 			sprite = sprite,
 			surface = player.surface,
 			players = { player },
-			sprite_width = size,
-			sprite_height = size,
-			tint = { r = a, g = a, b = a, a = a }, -- Premultiplied alpha.
+			sprite_width = width,
+			sprite_height = height,
+			tint = tint,
 			render_layer = CURSOR.render_layer,
 			time_to_live = ttl,
 		}
@@ -148,7 +179,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 			-- The game rotates a build-cursor target's offset with the held building. So give no offset there, and offset the sprite relative to the way it "faces" instead, facing a fixed point far to the north.
 			args.target = { type = "build-cursor" }
 			args.render_mode = "build-cursor"
-			args.orientation_target = { event.cursor_position.x, event.cursor_position.y - CURSOR.far_north }
+			args.orientation_target = { cursor.x, cursor.y - CURSOR.far_north }
 			args.oriented_offset = { ox, oy }
 		else
 			args.target = { type = "cursor", offset = { ox, oy } }
@@ -157,17 +188,33 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 		if obj then s.renders[#s.renders + 1] = obj end
 	end
 
-	local hasBackground = helpers.is_valid_sprite_path(CURSOR.background_sprite)
+	-- Bars first, so the icons draw on top of them.
+	if helpers.is_valid_sprite_path(CURSOR.bar_sprite) then
+		for key, names in pairs(neighbours) do
+			if #names > 0 then
+				local v = DIRECTION_VECTORS[key]
+				local lastSize = CURSOR.icon_size * (CURSOR.scale[#names] or CURSOR.scale[#CURSOR.scale])
+				local barEnd = CURSOR.first_offset + (#names - 1) * CURSOR.step + lastSize / 2
+				local slice = (barEnd - CURSOR.bar_start) / CURSOR.bar_slices
+				for k = 1, CURSOR.bar_slices do
+					local dist = CURSOR.bar_start + (k - 0.5) * slice
+					local a = CURSOR.bar_alpha * (1 - (k - 0.5) / CURSOR.bar_slices)
+					local c = CURSOR.bar_colour * a -- Premultiplied alpha.
+					local along, across = slice, CURSOR.bar_thickness
+					local width, height = along, across
+					if v[1] == 0 then width, height = across, along end
+					draw(CURSOR.bar_sprite, baseX + v[1] * dist, baseY + v[2] * dist, width, height, { r = c, g = c, b = c, a = a })
+				end
+			end
+		end
+	end
 	for key, names in pairs(neighbours) do
 		local v = DIRECTION_VECTORS[key]
 		for i, name in ipairs(names) do
-			local dist = (CURSOR.first_offset + (i - 1) * CURSOR.step) * unit
-			local size = CURSOR.icon_size * (CURSOR.scale[i] or CURSOR.scale[#CURSOR.scale]) * unit
-			local ox, oy = centreX + v[1] * dist, centreY + v[2] * dist
-			if hasBackground then
-				draw(CURSOR.background_sprite, ox, oy, size * CURSOR.background_size, CURSOR.background_alpha[i] or CURSOR.background_alpha[#CURSOR.background_alpha])
-			end
-			draw("item/" .. name, ox, oy, size, CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha])
+			local dist = CURSOR.first_offset + (i - 1) * CURSOR.step
+			local size = CURSOR.icon_size * (CURSOR.scale[i] or CURSOR.scale[#CURSOR.scale])
+			local a = CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha]
+			draw("item/" .. name, baseX + v[1] * dist, baseY + v[2] * dist, size, size, { r = a, g = a, b = a, a = a })
 		end
 	end
 end
