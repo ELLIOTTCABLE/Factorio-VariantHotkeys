@@ -1,7 +1,6 @@
-local HandmadeMode = require("control/handmade-arrangement") ---@as TransitionTable
+local HandmadeModes = require("control/handmade-arrangement")
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
-local FactoriopediaLoopingMode = FactoriopediaModes.LOOPING ---@as TransitionTable
-local FactoriopediaNonLoopingMode = FactoriopediaModes.NON_LOOPING ---@as TransitionTable
+require("control/legacy-settings") -- Carries over players' choice from the old Mode setting.
 
 ------------------------------------------------------------------------
 -- Functions to change held item/ghost.
@@ -140,18 +139,23 @@ local function handleEvent(event, transitionKey)
 	local player = game.get_player(event.player_index)
 	if player == nil or not player.valid then return end
 
-	local playerMode = player.mod_settings["VariantHotkeys-mode"].value
-	if playerMode == "factoriopedia-non-looping" then
-		transitionDict = FactoriopediaNonLoopingMode
-	elseif playerMode == "factoriopedia-looping" then
-		transitionDict = FactoriopediaLoopingMode
-	elseif playerMode == "handmade" then
-		transitionDict = HandmadeMode
+	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
+	local looping = player.mod_settings["VariantHotkeys-looping"].value
+	local modes
+	if arrangement == "factoriopedia" then
+		modes = FactoriopediaModes
+	elseif arrangement == "handmade" then
+		modes = HandmadeModes
 	else
-		log("Error: unknown player mode: " .. playerMode)
+		log("Error: unknown player mode: " .. arrangement)
 		return
 	end
-	if playerMode == "handmade" then
+	if looping then
+		transitionDict = modes.LOOPING
+	else
+		transitionDict = modes.NON_LOOPING
+	end
+	if arrangement == "handmade" then
 		-- Skip over items that can't be switched to. Missing items (e.g. Quality or Recycler disabled) are always skipped; locked ones only when Factoriopedia is hiding them.
 		local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
 		local force = player.force
@@ -159,7 +163,7 @@ local function handleEvent(event, transitionKey)
 			return prototypes.item[name] ~= nil and (not hideLocked or force.is_visible{type = "item", name = name})
 		end
 		tryChangeItem(player, function(startItemName)
-			return { [startItemName] = skipUnavailable(HandmadeMode[transitionKey], startItemName, isAvailable) }
+			return { [startItemName] = skipUnavailable(transitionDict[transitionKey], startItemName, isAvailable) }
 		end)
 	elseif player.hide_locked_prototypes_in_factoriopedia
 		and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value then
@@ -170,7 +174,7 @@ local function handleEvent(event, transitionKey)
 			local unlocked = FactoriopediaModes.build(function(item)
 				return item.name == startItemName or force.is_visible{type = "item", name = item.name}
 			end)
-			if playerMode == "factoriopedia-looping" then
+			if looping then
 				return unlocked.LOOPING[transitionKey]
 			else
 				return unlocked.NON_LOOPING[transitionKey]
