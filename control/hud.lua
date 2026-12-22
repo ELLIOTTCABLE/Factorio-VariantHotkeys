@@ -7,7 +7,8 @@
 --
 -- "cursor" draws item icons in the world around the mouse cursor with LuaRendering, including the tiers below.
 --
--- NOTE: the HUD ignores the "skip unresearched items" filtering; it walks the unfiltered transition tables.
+-- The HUD shows what the hotkeys would land on: control.lua hands it tables and a stepping rule that apply the same skipping of missing and
+-- unresearched items. The one deliberate difference is that it never shows a wrap-around, even with looping on.
 
 local Hud = {}
 
@@ -108,13 +109,15 @@ local function heldItemName(player)
 end
 
 -- Returns the list of neighbour names in the given direction, nearest first.
-local function walk(tables, key, start)
+---@param step (fun(name: string, key: string): string?)? How to get from one item to the next, if it is more than a lookup in `tables` (see control.lua).
+local function walk(tables, key, start, step)
 	local result = {}
 	local dict = tables and tables[key]
 	if dict == nil then return result end
 	local current = start
 	for _ = 1, STEPS[key] do
-		local nextName = dict[current]
+		local nextName
+		if step ~= nil then nextName = step(current, key) else nextName = dict[current] end
 		if nextName == nil or nextName == start or not validItem(nextName) then break end
 		result[#result + 1] = nextName
 		current = nextName
@@ -577,7 +580,7 @@ end
 
 -- Draws the HUDs for whatever the player holds now, to last `ttl` more ticks. Leaves the timeout itself alone. Returns whether anything is showing.
 ---@param player LuaPlayer
----@param tablesFor fun(itemName: string): table, boolean Gives the direction-keyed (non-looping) transition table to use for the held item, and whether it is a Handmade one.
+---@param tablesFor fun(itemName: string): table, boolean, function? Gives the direction-keyed (non-looping) transition table to use for the held item, whether it is a Handmade one, and optionally a stepping rule (see walk).
 ---@param cursor MapPosition? Where the mouse is on the map, if known.
 ---@param direction defines.direction? Which way the held building faces, if known.
 ---@param ttl integer
@@ -592,7 +595,7 @@ local function draw(player, s, tablesFor, cursor, direction, ttl)
 		return false
 	end
 	s.shownName = name
-	local tables, wholeFamily = tablesFor(name)
+	local tables, wholeFamily, step = tablesFor(name)
 	tables = tables or {}
 
 	-- Never show the same item twice: a direction stops at the first item that is already on screen.
@@ -600,7 +603,7 @@ local function draw(player, s, tablesFor, cursor, direction, ttl)
 	local shown = { [name] = true }
 	for _, key in ipairs{ "RIGHT", "LEFT", "UP", "DOWN" } do
 		local list = {}
-		for _, neighbour in ipairs(walk(tables, key, name)) do
+		for _, neighbour in ipairs(walk(tables, key, name, step)) do
 			if shown[neighbour] then break end
 			shown[neighbour] = true
 			list[#list + 1] = neighbour
