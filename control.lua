@@ -1,6 +1,7 @@
 local HandmadeModes = require("control/handmade-arrangement")
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
 require("control/legacy-settings") -- Carries over players' choice from the old Mode setting.
+local Hud = require("control/hud")
 
 ------------------------------------------------------------------------
 -- Functions to change held item/ghost.
@@ -128,6 +129,51 @@ end
 
 
 ------------------------------------------------------------------------
+-- The Variants HUD; see control/hud.lua.
+------------------------------------------------------------------------
+
+-- Which tables the HUD reads for a given held item, and whether they are Handmade ones. Always the non-looping tables, so short rings don't show the same item on both sides.
+---@param player LuaPlayer
+-- The third value is how the HUD should step from one item to the next, when that isn't simply a table lookup. The HUD shows what the hotkeys would
+-- actually land on, so it applies the same skipping of missing and unresearched items as handleEvent does.
+local function hudTablesFor(player)
+	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
+	local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
+	local force = player.force
+	local function isAvailable(name)
+		return prototypes.item[name] ~= nil and (not hideLocked or force.is_visible{type = "item", name = name})
+	end
+	return function(itemName)
+		if arrangement == "handmade" or (arrangement == "hybrid" and HandmadeModes.known[itemName]) then
+			local tables = HandmadeModes.NON_LOOPING
+			return tables, true, function(name, key)
+				return tables[key] and skipUnavailable(tables[key], name, isAvailable)
+			end
+		end
+		if hideLocked then
+			-- As in handleEvent: arrange only what Factoriopedia still shows, plus the held item. One rebuild per redraw of the HUD.
+			local unlocked = FactoriopediaModes.build(function(item)
+				return item.name == itemName or force.is_visible{type = "item", name = item.name}
+			end)
+			return unlocked.NON_LOOPING, false
+		end
+		return FactoriopediaModes.NON_LOOPING, false
+	end
+end
+
+Hud.tablesFor = hudTablesFor
+
+-- Clicking an item in the quickbar HUD switches to it, like a hotkey press would.
+Hud.onPick = function(player, itemName)
+	if prototypes.item[itemName] == nil then return end
+	local held = getPlayerHeldItem(player)
+	local quality = nil
+	if held ~= nil and player.mod_settings["VariantHotkeys-keep-held-quality"].value then quality = held.quality end
+	switchToItemOrGhost(player, { name = itemName, quality = quality })
+	Hud.show(player, hudTablesFor(player), nil)
+end
+
+------------------------------------------------------------------------
 -- Handlers for the custom input events.
 ------------------------------------------------------------------------
 
@@ -190,6 +236,8 @@ local function handleEvent(event, transitionKey)
 			end
 		end)
 	end
+	-- Show the neighbours of whatever is now held.
+	Hud.show(player, hudTablesFor(player), event)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch

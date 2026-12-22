@@ -42,6 +42,24 @@ data:extend{
         setting_type = "runtime-per-user",
         default_value = true,
     },
+    -- The Variants HUD; see control/hud.lua.
+    {
+        order = "e",
+        name = "VariantHotkeys-hud",
+        type = "string-setting",
+        setting_type = "runtime-per-user",
+        allowed_values = {"off", "quickbar", "panel", "cursor"},
+        default_value = "quickbar",
+    },
+    {
+        order = "f",
+        name = "VariantHotkeys-hud-ticks",
+        type = "int-setting",
+        setting_type = "runtime-per-user",
+        default_value = 90,
+        minimum_value = 10,
+        maximum_value = 600,
+    },
     -- Legacy: the old Mode setting, kept hidden so players' existing choice can be carried over to the new settings. The mod never writes it. See control/legacy-settings.lua.
     {
         order = "a",
