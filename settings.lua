@@ -49,7 +49,7 @@ data:extend{
         type = "string-setting",
         setting_type = "runtime-per-user",
         allowed_values = {"none", "cursor", "quickbar", "both"},
-        default_value = "both",
+        default_value = "quickbar",
     },
     {
         order = "z-b",
