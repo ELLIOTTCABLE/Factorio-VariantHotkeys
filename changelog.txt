@@ -4,9 +4,11 @@ Date: 2026-12-21
   Features:
     - Updated for Factorio 2.1.
     - Added setting to skip unresearched items when Factoriopedia is set to hide them. Enabled by default.
-    - Added settings to keep the quality of the held item, and to match the quality of the hovered entity. Both disabled by default.
+    - Split the Mode setting into Arrangement and a separate "Loop around at the ends" toggle. Handmade arrangement can now be non-looping too. Your previous Mode choice is carried over.
+    - Handmade arrangement now skips items that aren't in the game (e.g. with Quality or Recycler disabled), and unresearched items when Factoriopedia hides them.
+    - Added settings to keep the quality of the held item, and to match the quality of the hovered entity. Both enabled by default.
   Changes:
-    - Switching to a different quality of item is now off by default, including for held items, which previously always kept their quality. Enable the new settings for the old behavior.
+    - Hovering over an entity of higher quality now gives you an item of that quality; previously this always gave normal quality.
     - Switching items now goes through the game's pipette, so clearing the cursor returns the items to the slot they came from.
     - No longer changes the weight of green wire.
     - Forked as "VariantHotkeys-ec". Settings and keybindings are shared with the original mod.
