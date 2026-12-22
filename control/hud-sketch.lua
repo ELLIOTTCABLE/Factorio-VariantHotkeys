@@ -23,6 +23,7 @@ local CURSOR = {
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
 	alpha = { 0.9, 0.6, 0.4 }, -- Opacity per step.
 	counter_rotate = true, -- Snapped mode only: the game rotates "build-cursor" offsets by the held entity's direction; undo that so left stays left. Set false if the cross comes out rotated the wrong way.
+	far_north = 100000, -- "build-oriented" mode: how far north (tiles) the fixed point the sprites face is. Large, so moving the mouse sideways doesn't visibly tilt them.
 	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
 }
 
@@ -137,6 +138,8 @@ end
 --   "build-target"          target = build-cursor
 --   "build-target-and-mode" target = build-cursor, render_mode = build-cursor (what the docs recommend)
 --   "build-mode-only"       target = cursor, render_mode = build-cursor
+--   "build-oriented"        target = build-cursor with no offset (so the game has nothing to rotate), render_mode = build-cursor; the offset is given as
+--                           oriented_offset relative to a fixed point far to the north, so it should not turn when the held building is rotated
 --   "manual-static"         target = a fixed map position we snap ourselves from the cursor position at keypress; does not follow the mouse
 local function drawCursor(player, s, neighbours, ttl, centreName, event)
 	local proto = prototypes.item[centreName]
@@ -154,7 +157,13 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 			local a = CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha]
 			local ox, oy = v[1] * dist, v[2] * dist
 			local target, renderMode
-			if mode == "manual-static" then
+			local orientationTarget, orientedOffset
+			if mode == "build-oriented" and event and event.cursor_position then
+				target = { type = "build-cursor" }
+				renderMode = "build-cursor"
+				orientationTarget = { event.cursor_position.x, event.cursor_position.y - CURSOR.far_north }
+				orientedOffset = { ox, oy }
+			elseif mode == "manual-static" then
 				target = { centre.x + ox, centre.y + oy }
 			elseif mode == "build-target" or mode == "build-target-and-mode" then
 				if CURSOR.counter_rotate then ox, oy = unrotate(ox, oy, direction) end
@@ -168,6 +177,8 @@ local function drawCursor(player, s, neighbours, ttl, centreName, event)
 				sprite = "item/" .. name,
 				target = target,
 				render_mode = renderMode,
+				orientation_target = orientationTarget,
+				oriented_offset = orientedOffset,
 				surface = player.surface,
 				players = { player },
 				sprite_width = size,

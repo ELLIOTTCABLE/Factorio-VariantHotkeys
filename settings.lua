@@ -48,7 +48,7 @@ data:extend{
         name = "VariantHotkeys-hud-sketch-snap-mode",
         type = "string-setting",
         setting_type = "runtime-per-user",
-        allowed_values = {"raw", "build-target", "build-target-and-mode", "build-mode-only", "manual-static"},
+        allowed_values = {"raw", "build-target", "build-target-and-mode", "build-mode-only", "manual-static", "build-oriented"},
         default_value = "manual-static",
     },
     {
