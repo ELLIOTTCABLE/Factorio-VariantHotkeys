@@ -23,7 +23,6 @@ local CURSOR = {
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
 	alpha = { 0.9, 0.6, 0.4 }, -- Opacity per step.
 	counter_rotate = true, -- Snapped mode only: the game rotates "build-cursor" offsets by the held entity's direction; undo that so left stays left. Set false if the cross comes out rotated the wrong way.
-	only_when_buildable = false, -- Snapped mode only: also set render_mode = "build-cursor" (the docs recommend it; it hides the icons unless a buildable item is held).
 	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
 }
 
@@ -121,26 +120,54 @@ local function unrotate(x, y, direction)
 	return x * c + y * sn, -x * sn + y * c
 end
 
-local function drawCursor(player, s, neighbours, ttl, centreName, direction)
-	-- Snapped: follow the build cursor (the grid-snapped ghost) instead of the raw mouse position. Only for things that are placed in the world.
+-- Where the grid-snapped centre of a building of this item would be, given the raw cursor position. Our own guess at the game's snapping.
+local function manualSnap(proto, pos)
+	local w, h = 1, 1
+	local entity = proto.place_result
+	if entity ~= nil then w, h = entity.tile_width or 1, entity.tile_height or 1 end
+	local function snap(v, size)
+		if size % 2 == 1 then return math.floor(v) + 0.5 end -- Odd sizes centre on a tile.
+		return math.floor(v + 0.5) -- Even sizes centre on a tile corner.
+	end
+	return { x = snap(pos.x, w), y = snap(pos.y, h) }
+end
+
+-- Snap experiments, chosen by the per-player setting VariantHotkeys-hud-sketch-snap-mode:
+--   "raw"                   target = cursor (follows the mouse exactly)
+--   "build-target"          target = build-cursor
+--   "build-target-and-mode" target = build-cursor, render_mode = build-cursor (what the docs recommend)
+--   "build-mode-only"       target = cursor, render_mode = build-cursor
+--   "manual-static"         target = a fixed map position we snap ourselves from the cursor position at keypress; does not follow the mouse
+local function drawCursor(player, s, neighbours, ttl, centreName, event)
 	local proto = prototypes.item[centreName]
-	local snapped = player.mod_settings["VariantHotkeys-hud-sketch-snap"].value
-		and proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil)
+	local mode = player.mod_settings["VariantHotkeys-hud-sketch-snap-mode"].value
+	-- Things that aren't placed in the world have no ghost to line up with, so they always follow the mouse.
+	if proto == nil or (proto.place_result == nil and proto.place_as_tile_result == nil) then mode = "raw" end
+	local direction = event and event.cursor_direction
+	local centre = (mode == "manual-static" and event and event.cursor_position) and manualSnap(proto, event.cursor_position) or nil
+	if mode == "manual-static" and centre == nil then mode = "raw" end
 	for key, names in pairs(neighbours) do
 		local v = DIRECTION_VECTORS[key]
 		for i, name in ipairs(names) do
 			local dist = CURSOR.first_offset + (i - 1) * CURSOR.step
 			local size = CURSOR.icon_size * (CURSOR.scale[i] or CURSOR.scale[#CURSOR.scale])
 			local a = CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha]
+			local ox, oy = v[1] * dist, v[2] * dist
+			local target, renderMode
+			if mode == "manual-static" then
+				target = { centre.x + ox, centre.y + oy }
+			elseif mode == "build-target" or mode == "build-target-and-mode" then
+				if CURSOR.counter_rotate then ox, oy = unrotate(ox, oy, direction) end
+				target = { type = "build-cursor", offset = { ox, oy } }
+				if mode == "build-target-and-mode" then renderMode = "build-cursor" end
+			else
+				target = { type = "cursor", offset = { ox, oy } }
+				if mode == "build-mode-only" then renderMode = "build-cursor" end
+			end
 			local obj = rendering.draw_sprite{
 				sprite = "item/" .. name,
-				target = (function()
-					local ox, oy = v[1] * dist, v[2] * dist
-					if not snapped then return { type = "cursor", offset = { ox, oy } } end
-					if CURSOR.counter_rotate then ox, oy = unrotate(ox, oy, direction) end
-					return { type = "build-cursor", offset = { ox, oy } }
-				end)(),
-				render_mode = (snapped and CURSOR.only_when_buildable) and "build-cursor" or nil,
+				target = target,
+				render_mode = renderMode,
 				surface = player.surface,
 				players = { player },
 				sprite_width = size,
@@ -170,8 +197,33 @@ local function slotItemName(slot)
 	return name
 end
 
+-- The set of items related to this one: every tier of it, and every tier of each of its sideways neighbours. Bounded, since rings and grids can be large.
+local function familyOf(tables, itemName)
+	local family = { [itemName] = true }
+	local function ring(dict, start, limit, visit)
+		local current = start
+		for _ = 1, limit do
+			current = dict and dict[current]
+			if current == nil or current == start then break end
+			visit(current)
+		end
+	end
+	local sideways = { itemName }
+	for _, key in pairs{ "RIGHT", "LEFT" } do
+		ring(tables[key], itemName, 8, function(n) sideways[#sideways + 1] = n end)
+	end
+	for _, variant in pairs(sideways) do
+		family[variant] = true
+		for _, key in pairs{ "UP", "DOWN" } do
+			ring(tables[key], variant, 12, function(n) family[n] = true end)
+		end
+	end
+	return family
+end
+
 -- Returns (visibleRowCount, rowIndexOrNil, slotIndexOrNil). Rows are 1 = top.
-local function findInQuickbar(player, itemName)
+-- Finds the leftmost slot holding any item of the family, so the HUD stays put while moving within a family.
+local function findInQuickbar(player, family)
 	local width = player.quick_bar_width or 10
 	local rows = 0
 	local foundRow, foundSlot
@@ -179,13 +231,12 @@ local function findInQuickbar(player, itemName)
 		local page = player.get_active_quick_bar_page(row)
 		if page == nil then break end
 		rows = row
-		if foundRow == nil then
-			for slot = 1, width do
-				-- Assumption: slot_index is 1-based within the page.
-				if slotItemName(player.get_quick_bar_slot(page, slot)) == itemName then
-					foundRow, foundSlot = row, slot
-					break
-				end
+		for slot = 1, (foundSlot or width + 1) - 1 do
+			-- Assumption: slot_index is 1-based within the page.
+			local slotName = slotItemName(player.get_quick_bar_slot(page, slot))
+			if slotName ~= nil and family[slotName] then
+				foundRow, foundSlot = row, slot
+				break
 			end
 		end
 	end
@@ -208,9 +259,9 @@ local function addCell(tbl, name, isCentre)
 	end
 end
 
-local function drawQuickbar(player, centreName, neighbours)
+local function drawQuickbar(player, centreName, neighbours, tables)
 	local width = player.quick_bar_width or 10
-	local rows, _, foundSlot = findInQuickbar(player, centreName)
+	local rows, _, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName))
 	local inBar = foundSlot ~= nil
 	local columnIndex = foundSlot or 0 -- 0 = imaginary "slot -1" left of the first slot.
 
@@ -265,8 +316,8 @@ end
 
 ---@param player LuaPlayer
 ---@param tables table Direction-keyed transition table for the player's current mode.
----@param direction defines.direction? The cursor direction from the input event, if any.
-function HudSketch.show(player, tables, direction)
+---@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
+function HudSketch.show(player, tables, event)
 	if player == nil or not player.valid then return end
 	local s = state(player.index)
 	clearAll(player, s)
@@ -280,8 +331,8 @@ function HudSketch.show(player, tables, direction)
 	local neighbours = {}
 	for key in pairs(STEPS) do neighbours[key] = walk(tables, key, name) end
 
-	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl, name, direction) end
-	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours) end
+	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl, name, event) end
+	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours, tables) end
 	s.expires = game.tick + ttl
 end
 

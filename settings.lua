@@ -45,10 +45,11 @@ data:extend{
     },
     {
         order = "z-ab",
-        name = "VariantHotkeys-hud-sketch-snap",
-        type = "bool-setting",
+        name = "VariantHotkeys-hud-sketch-snap-mode",
+        type = "string-setting",
         setting_type = "runtime-per-user",
-        default_value = true,
+        allowed_values = {"raw", "build-target", "build-target-and-mode", "build-mode-only", "manual-static"},
+        default_value = "manual-static",
     },
     {
         order = "z-b",

@@ -154,7 +154,7 @@ local function handleEvent(event, transitionKey)
 	else
 		tryChangeItem(player, function() return transitionDict[transitionKey] end)
 	end
-	HudSketch.show(player, transitionDict, event.cursor_direction)
+	HudSketch.show(player, transitionDict, event)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch
