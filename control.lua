@@ -110,6 +110,23 @@ local function tryChangeItem(player, transitionsFor)
 	end
 end
 
+---@param transitions { string: string }
+---@param startName string
+---@param isAvailable fun(name: string): boolean
+---@return string | nil
+local function skipUnavailable(transitions, startName, isAvailable)
+	-- Follows transitions from startName and returns the first item reached that is available.
+	-- Returns nil if the chain ends, comes back to startName, or loops without reaching an available item.
+	local seen = {[startName] = true}
+	local name = transitions[startName]
+	while name ~= nil and not seen[name] do
+		if isAvailable(name) then return name end
+		seen[name] = true
+		name = transitions[name]
+	end
+	return nil
+end
+
 
 ------------------------------------------------------------------------
 -- Handlers for the custom input events.
@@ -134,8 +151,17 @@ local function handleEvent(event, transitionKey)
 		log("Error: unknown player mode: " .. playerMode)
 		return
 	end
-	if playerMode ~= "handmade"
-		and player.hide_locked_prototypes_in_factoriopedia
+	if playerMode == "handmade" then
+		-- Skip over items that can't be switched to. Missing items (e.g. Quality or Recycler disabled) are always skipped; locked ones only when Factoriopedia is hiding them.
+		local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
+		local force = player.force
+		local function isAvailable(name)
+			return prototypes.item[name] ~= nil and (not hideLocked or force.is_visible{type = "item", name = name})
+		end
+		tryChangeItem(player, function(startItemName)
+			return { [startItemName] = skipUnavailable(HandmadeMode[transitionKey], startItemName, isAvailable) }
+		end)
+	elseif player.hide_locked_prototypes_in_factoriopedia
 		and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value then
 		-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
 		-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
