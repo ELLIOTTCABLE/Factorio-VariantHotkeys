@@ -45,7 +45,6 @@ local QUICKBAR = {
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
 	leave_grace = 10, -- Ticks the mouse may be off the HUD (e.g. crossing a gap) before it counts as having left.
 	guide_linger = 30, -- Ticks the alignment guide stays after the mouse leaves the title bar.
-	stale_after = 900, -- Safety net: if we believe the mouse is inside but hear nothing for this many ticks, assume we missed it leaving.
 	-- The outer frame is always invisible (so the area around the guide stays see-through). Inside it is an ordinary window, made of these stock styles,
 	-- which all switch to the hidden style while only the T shows.
 	hidden_style = "invisible_frame",
@@ -651,7 +650,6 @@ script.on_event(defines.events.on_gui_hover, function(event)
 	local s = state(event.player_index)
 	s.inside = true
 	s.insideSince = s.insideSince or event.tick
-	s.lastHeard = event.tick
 	setOverHandle(event, true)
 end)
 
@@ -660,7 +658,6 @@ script.on_event(defines.events.on_gui_leave, function(event)
 	local s = state(event.player_index)
 	s.inside = false
 	s.leftAt = event.tick
-	s.lastHeard = event.tick
 	setOverHandle(event, false)
 end)
 
@@ -669,13 +666,6 @@ script.on_event(defines.events.on_gui_location_changed, function(event)
 	if element == nil or not element.valid or element.name ~= FRAME_NAME or element.get_mod() ~= script.mod_name then return end
 	storage.hud_sketch_location = storage.hud_sketch_location or {}
 	storage.hud_sketch_location[event.player_index] = { x = element.location.x, y = element.location.y }
-	-- Being dragged is clear evidence the player is still using the panel: keep it up, and keep the "missed the mouse leaving" safety net from firing.
-	local s = state(event.player_index)
-	if s.mode == "panel" then
-		s.inside = true
-		s.insideSince = s.insideSince or event.tick
-		s.lastHeard = event.tick
-	end
 end)
 
 script.on_event(defines.events.on_gui_click, function(event)
@@ -704,10 +694,6 @@ script.on_nth_tick(5, function(event)
 				if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then
 					-- Testing aid: keep the panel up until the setting is turned off.
 					s.expires = tick + (s.ttl or 90)
-				end
-				if s.inside and tick - (s.lastHeard or tick) > QUICKBAR.stale_after then
-					s.inside = false
-					s.leftAt = tick
 				end
 				if s.inside then
 					-- The mouse is over the HUD: keep it, and after a moment show the chrome.
