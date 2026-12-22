@@ -48,6 +48,30 @@
 --
 -- Families are read in order, and a later link from the same item in the same direction replaces an earlier
 -- one. When the player turns looping off, the wraps are left out, unless a later link replaced them.
+--
+-- Other mods can change the families with a mod-data prototype whose data_type is "VariantHotkeys.families".
+-- These are applied in order of prototype name, after the built-in families are resolved and before links are made.
+-- Its data may hold `replace` (done first) and `add`:
+-- - `replace = { [familyId] = { variants = {...}, links = {...} } }` replaces the family with that id, keeping its
+--   place in the order. If there is no family with that id, the new one is added at the end.
+-- - `add = { { beside = "<item>", variant = <variant> }, ... }` adds a variant at the right end of the last family
+--   that has that item, lined up so the new variant's anchor is level with that item.
+-- Anything malformed is logged and skipped. Some examples, in data-final-fixes or earlier:
+--
+--	-- Loaders as a fourth variant of belts, each tier level with the belt of the same speed.
+--	data:extend{ { type = "mod-data", name = "my-mod-loaders", data_type = "VariantHotkeys.families", data = {
+--		add = { { beside = "transport-belt", variant = { "loader", "fast-loader", "express-loader", "turbo-loader" } } },
+--	} } }
+--
+--	-- Or beside inserters instead, with the yellow loader level with the yellow inserter.
+--		add = { { beside = "inserter", variant = { "loader", "fast-loader", "express-loader", "turbo-loader" } } },
+--
+--	-- Another tier of inserters above stack inserters, with a long-handed one level with it. The `false` slots keep
+--	-- the long-handed inserter level with the fast inserter, the anchor of the first variant.
+--		replace = { inserters = { variants = {
+--			{ "burner-inserter", "inserter", "fast-inserter", "bulk-inserter", "stack-inserter", "superior-inserter", anchor = "fast-inserter" },
+--			{ "long-handed-inserter", false, false, "superior-long-inserter" },
+--		} } },
 
 local DIRECTIONS = { "UP", "DOWN", "LEFT", "RIGHT" }
 
@@ -236,12 +260,147 @@ local function targetIn(variant, t)
 end
 
 ------------------------------------------------------------------------
+-- Checking and preparing families. Other mods' data is untrusted, so anything malformed is logged and skipped.
+------------------------------------------------------------------------
+
+local IS_DIRECTION = { UP = true, DOWN = true, LEFT = true, RIGHT = true }
+local VARIANT_KEYS = { anchor = "string", from_upgrade_chain_for = "string", from_module_category = "string", from_item_filter = "table" }
+
+-- Returns nil if the variant spec is well-formed, otherwise what's wrong with it.
+local function variantProblem(spec)
+	if type(spec) ~= "table" then return "it is not a table" end
+	for key, value in pairs(spec) do
+		if type(key) == "number" then
+			if key ~= math.floor(key) or key < 1 or key > #spec then return "it has a gap or a non-whole index" end
+			if type(value) ~= "string" and value ~= false then return "entry " .. key .. " is not an item name or false" end
+		elseif VARIANT_KEYS[key] == nil then
+			return "it has an unknown key " .. tostring(key)
+		elseif type(value) ~= VARIANT_KEYS[key] then
+			return key .. " should be a " .. VARIANT_KEYS[key]
+		end
+	end
+end
+
+-- Resolves a family spec's variants and checks its links. Returns nil if the spec is not usable at all.
+local function prepareFamily(id, spec, source)
+	if type(spec) ~= "table" or type(spec.variants) ~= "table" or (spec.links ~= nil and type(spec.links) ~= "table") then
+		log("VariantHotkeys: skipping family " .. tostring(id) .. " from " .. source .. ": it needs a variants list and an optional links list.")
+		return nil
+	end
+	local family = { id = id, variants = {}, links = {} }
+	for i, variantSpec in ipairs(spec.variants) do
+		local problem = variantProblem(variantSpec)
+		if problem then
+			log("VariantHotkeys: skipping variant " .. i .. " of family " .. tostring(id) .. " from " .. source .. ": " .. problem .. ".")
+		else
+			family.variants[#family.variants+1] = resolveVariant(variantSpec)
+		end
+	end
+	for i, link in ipairs(spec.links or {}) do
+		if type(link) ~= "table" or type(link.from) ~= "string" or type(link.to) ~= "string" or not IS_DIRECTION[link.dir] then
+			log("VariantHotkeys: skipping link " .. i .. " of family " .. tostring(id) .. " from " .. source .. ": it needs from, to, and dir as one of UP, DOWN, LEFT, RIGHT.")
+		else
+			family.links[#family.links+1] = link
+		end
+	end
+	return family
+end
+
+-- Finds the last family with this item in one of its variants, and the item's tier there.
+local function findItem(families, name)
+	for i = #families, 1, -1 do
+		for _, variant in ipairs(families[i].variants) do
+			for tier, item in pairs(variant.tiers) do
+				if item == name then return families[i], tier end
+			end
+		end
+	end
+end
+
+-- Applies one mod-data prototype's contribution to the list of families.
+local function applyContribution(families, data, source)
+	if type(data) ~= "table" then
+		log("VariantHotkeys: skipping " .. source .. ": its data is not a table.")
+		return
+	end
+	if data.replace ~= nil and type(data.replace) ~= "table" then
+		log("VariantHotkeys: skipping replace in " .. source .. ": it is not a table.")
+	elseif data.replace ~= nil then
+		-- Go through the families in a fixed order, so that new ones are appended the same way on every machine.
+		local ids = {}
+		for id in pairs(data.replace) do
+			if type(id) == "string" then
+				ids[#ids+1] = id
+			else
+				log("VariantHotkeys: skipping a family in " .. source .. ": its id is not a string.")
+			end
+		end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			local family = prepareFamily(id, data.replace[id], source)
+			if family then
+				local index = #families + 1
+				for i, existing in ipairs(families) do
+					if existing.id == id then index = i end
+				end
+				families[index] = family
+			end
+		end
+	end
+	if data.add ~= nil and type(data.add) ~= "table" then
+		log("VariantHotkeys: skipping add in " .. source .. ": it is not a list.")
+	elseif data.add ~= nil then
+		for i, entry in ipairs(data.add) do
+			local problem = type(entry) ~= "table" and "it is not a table"
+				or type(entry.beside) ~= "string" and "beside is not an item name"
+				or variantProblem(entry.variant)
+			local family, tier
+			if not problem then
+				family, tier = findItem(families, entry.beside)
+				if family == nil then problem = entry.beside .. " is not in any family" end
+			end
+			if problem then
+				log("VariantHotkeys: skipping add " .. i .. " in " .. source .. ": " .. problem .. ".")
+			else
+				-- Line the new variant's anchor up with the item it goes beside.
+				local variant = resolveVariant(entry.variant)
+				local shifted = { tiers = {}, lo = variant.lo and variant.lo + tier, hi = variant.hi and variant.hi + tier }
+				for t, item in pairs(variant.tiers) do
+					shifted.tiers[t + tier] = item
+				end
+				family.variants[#family.variants+1] = shifted
+			end
+		end
+	end
+end
+
+-- Applies every contribution from other mods, in order of prototype name.
+local function applyContributions(families)
+	if prototypes.mod_data == nil then return end
+	local names = {}
+	for name, modData in pairs(prototypes.mod_data) do
+		if modData.data_type == "VariantHotkeys.families" then names[#names+1] = name end
+	end
+	table.sort(names)
+	for _, name in ipairs(names) do
+		applyContribution(families, prototypes.mod_data[name].data, "mod-data " .. name)
+	end
+end
+
+------------------------------------------------------------------------
 -- Making the links.
 ------------------------------------------------------------------------
 
 ---@param specs Family[]
 ---@return { LOOPING: TransitionTable, NON_LOOPING: TransitionTable, known: { [string]: true } }
 local function evaluate(specs)
+	-- Resolve every variant first, since contributions from other mods are placed by the tiers of items already there.
+	local families = {}
+	for _, spec in ipairs(specs) do
+		families[#families+1] = prepareFamily(spec.id, spec, "the built-in list")
+	end
+	applyContributions(families)
+
 	local LOOPING = { UP = {}, DOWN = {}, LEFT = {}, RIGHT = {} }
 	-- The links that close each ring, so they can be left out when not looping.
 	local wraps = {} ---@type { dir: string, from: string, to: string }[]
@@ -250,11 +409,10 @@ local function evaluate(specs)
 		if isWrap then wraps[#wraps+1] = { dir = dir, from = from, to = to } end
 	end
 
-	for _, spec in ipairs(specs) do
+	for _, family in ipairs(families) do
 		-- Only variants with items take part.
 		local variants = {}
-		for _, variantSpec in ipairs(spec.variants) do
-			local variant = resolveVariant(variantSpec)
+		for _, variant in ipairs(family.variants) do
 			if variant.lo ~= nil then variants[#variants+1] = variant end
 		end
 
@@ -291,7 +449,7 @@ local function evaluate(specs)
 		end
 
 		-- Explicit links.
-		for _, link in ipairs(spec.links or {}) do
+		for _, link in ipairs(family.links) do
 			set(link.dir, link.from, link.to)
 		end
 	end
