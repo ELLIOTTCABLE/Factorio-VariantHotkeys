@@ -41,16 +41,19 @@ local CURSOR = {
 -- Sketch B (quickbar). Sizes are in GUI units (pixels at display scale 1).
 local QUICKBAR = {
 	slot_size = 40, -- Width/height of one quickbar slot (style "slot_button" is size 40).
-	header_height = 36, -- Height reserved for the title bar. Reserved even while it is hidden, so nothing shifts when it appears.
-	header_padding = 4, -- Padding inside the title bar.
+	header_height = 28, -- Height reserved for the title row. Reserved even while it is hidden, so nothing shifts when it appears.
+	header_gap = 4, -- Space between the title row and the inset area.
+	bar_gap = 4, -- The quickbar is two tables of slots side by side with this much space between them (core style "quick_bar_inner_panel", horizontal_spacing = 4).
 	guide_height = 20, -- Height of the alignment guide's half-slots.
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
 	leave_grace = 10, -- Ticks the mouse may be off the HUD (e.g. crossing a gap) before it counts as having left.
 	stale_after = 900, -- Safety net: if we believe the mouse is inside but hear nothing for this many ticks, assume we missed it leaving.
-	-- The outer frame is always invisible (so the area around the guide stays see-through); the chrome is these two inner pieces changing style.
-	hidden_style = "invisible_frame", -- Both pieces while only the T shows.
-	header_style = "frame", -- The title bar once the chrome shows.
-	grid_style = "slot_button_deep_frame", -- The inset area behind the T once the chrome shows: dark, with a faint square for every empty cell.
+	-- The outer frame is always invisible (so the area around the guide stays see-through). Inside it is an ordinary window, made of these stock styles,
+	-- which all switch to the hidden style while only the T shows.
+	hidden_style = "invisible_frame",
+	window_style = "frame", -- The window itself, left exactly as the game defines it.
+	inset_style = "deep_frame_in_shallow_frame", -- The dark inset area inside the window.
+	half_style = "shortcut_bar_inner_panel", -- Each half of the grid: a faint square for every empty cell, as in the game's own shortcut bar.
 	cell_style = "slot_button",
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
@@ -122,7 +125,7 @@ local function getFrame(player)
 	local frame = player.gui.screen[FRAME_NAME]
 	if frame == nil or not frame.valid then return nil end
 	-- A frame saved by an earlier version of this sketch has a different layout inside; throw it away rather than trip over it.
-	if frame.body == nil or frame.body.wrap == nil or frame.body.guide == nil then
+	if frame.body == nil or frame.body.window == nil or frame.body.guide == nil or frame.tags.padding == nil then
 		frame.destroy()
 		return nil
 	end
@@ -314,33 +317,46 @@ local function findInQuickbar(player, family)
 end
 
 -- The frame's layout is the same in both modes, so the T never moves when the chrome appears. The outer frame is always invisible, with no padding:
---   header   fixed height; a title bar holding the title and drag handle. Invisible, and its contents hidden, while only the T shows.
---   wrap     the inset area holding the grid. Invisible while only the T shows.
---     grid   table of slot-sized cells: LEFT_COLUMNS columns, then one per quickbar slot, then room for neighbours spilling rightwards;
---            STEPS.UP rows of tiers above, then the row holding the held item and its variants
---   guide    a row of half-height slots under the quickbar's columns, only visible in panel mode. Nothing comes below it.
+--   window     an ordinary window. Shown with the game's stock style and its own padding; while only the T shows it is invisible, with that same
+--              padding copied onto it, so its contents stay exactly where they were.
+--     header   fixed height; the title and drag handle, hidden while only the T shows.
+--     inset    the dark inset area, holding the grid as two halves side by side with the same gap between them as the quickbar's own two halves.
+--       left   LEFT_COLUMNS columns, then the first half of the quickbar's slots
+--       right  the second half of the quickbar's slots, then room for neighbours spilling rightwards
+--              Each half has STEPS.UP rows of tiers above, then the row holding the held item and its variants.
+--   guide      a row of half-height slots under the quickbar's columns, only visible in panel mode. Nothing comes below it.
 -- The game draws mod GUIs over the quickbar, so the player drags the panel until the guide's half-slots cover the top halves of their quickbar's top
--- row; the T's centre row is then directly above the bar.
+-- row. The T's centre row is then above the bar, separated from it by the window's bottom edge.
 
 local function applyMode(frame, panel)
 	local body = frame.body
-	local header = body.header
-	-- Changing an element's style may reset the sizes set on it, so set them again each time.
-	header.style = panel and QUICKBAR.header_style or QUICKBAR.hidden_style
-	header.style.height = QUICKBAR.header_height
-	header.style.width = (frame.tags.columns or 1) * QUICKBAR.slot_size
-	header.style.padding = QUICKBAR.header_padding
-	header.title.visible = panel
-	header.drag.visible = panel
-	body.wrap.style = panel and QUICKBAR.grid_style or QUICKBAR.hidden_style
-	body.wrap.style.padding = 0
-	body.guide.visible = panel
+	local window = body.window
+	if panel then
+		window.style = QUICKBAR.window_style
+	else
+		window.style = QUICKBAR.hidden_style
+		-- Give the invisible version the padding the visible one has, read from the game when the frame was made.
+		local padding = frame.tags.padding
+		window.style.top_padding = padding.top
+		window.style.right_padding = padding.right
+		window.style.bottom_padding = padding.bottom
+		window.style.left_padding = padding.left
+	end
+	local content = window.content
+	content.header.title.visible = panel
+	content.header.drag.visible = panel
 	-- While only the T shows, the empty parts let clicks through to the world. As a panel, it behaves as a panel.
 	-- Only leaf elements are made click-through: a click-through container makes everything inside it deaf to the mouse as well (found by testing).
-	header.ignored_by_interaction = not panel
-	for _, child in pairs(body.wrap.grid.children) do
-		if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
+	content.header.ignored_by_interaction = not panel
+	local inset = content.inset
+	inset.style = panel and QUICKBAR.inset_style or QUICKBAR.hidden_style
+	for _, half in pairs{ inset.halves.left, inset.halves.right } do
+		half.style = panel and QUICKBAR.half_style or QUICKBAR.hidden_style
+		for _, child in pairs(half.grid.children) do
+			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
+		end
 	end
+	body.guide.visible = panel
 end
 
 local function addSpacer(parent, name, width, height, panel)
@@ -363,55 +379,86 @@ local function addItemCell(parent, name, isCentre)
 	return b
 end
 
-local function createFrame(player, s, columns, width)
+-- layout: { leftColumns, rightColumns, firstHalf, secondHalf } - how many columns each half of the grid has, and how many of them are quickbar slots.
+local function createFrame(player, s, layout)
 	local slot = QUICKBAR.slot_size
-	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.hidden_style, tags = { columns = columns } }
-	frame.style.padding = 0
+	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.hidden_style }
 	frame.raise_hover_events = true
 	local body = frame.add{ type = "flow", name = "body", direction = "vertical" }
 	body.style.vertical_spacing = 0
 	body.raise_hover_events = true
 
-	local header = body.add{ type = "frame", name = "header", direction = "horizontal", style = QUICKBAR.hidden_style }
+	-- The window is made with its visible style first, so we can read the padding the game gives it.
+	local window = body.add{ type = "frame", name = "window", direction = "vertical", style = QUICKBAR.window_style }
+	window.raise_hover_events = true
+	local padding = {
+		top = window.style.top_padding,
+		right = window.style.right_padding,
+		bottom = window.style.bottom_padding,
+		left = window.style.left_padding,
+	}
+	local content = window.add{ type = "flow", name = "content", direction = "vertical" }
+	content.style.vertical_spacing = QUICKBAR.header_gap
+	content.raise_hover_events = true
+
+	local header = content.add{ type = "flow", name = "header", direction = "horizontal" }
+	header.style.height = QUICKBAR.header_height
+	header.style.width = (layout.leftColumns + layout.rightColumns) * slot + QUICKBAR.bar_gap
+	header.style.vertical_align = "center"
 	header.raise_hover_events = true
 	local title = header.add{ type = "label", name = "title", caption = QUICKBAR.title, style = "frame_title" }
 	title.drag_target = frame
 	title.raise_hover_events = true
 	local drag = header.add{ type = "empty-widget", name = "drag", style = "draggable_space_header" }
 	drag.style.horizontally_stretchable = true
-	drag.style.height = QUICKBAR.header_height - 2 * QUICKBAR.header_padding - 4
+	drag.style.height = 24
 	drag.drag_target = frame
 	drag.raise_hover_events = true
 
-	local wrap = body.add{ type = "frame", name = "wrap", direction = "vertical", style = QUICKBAR.hidden_style }
-	wrap.raise_hover_events = true
-	local grid = wrap.add{ type = "table", name = "grid", column_count = columns, style = "slot_table" }
-	grid.raise_hover_events = true
+	local inset = content.add{ type = "frame", name = "inset", direction = "horizontal", style = QUICKBAR.hidden_style }
+	inset.raise_hover_events = true
+	local halves = inset.add{ type = "flow", name = "halves", direction = "horizontal" }
+	halves.style.horizontal_spacing = QUICKBAR.bar_gap
+	halves.raise_hover_events = true
+	for _, side in ipairs{ { name = "left", columns = layout.leftColumns }, { name = "right", columns = layout.rightColumns } } do
+		local half = halves.add{ type = "frame", name = side.name, direction = "vertical", style = QUICKBAR.hidden_style }
+		half.raise_hover_events = true
+		local grid = half.add{ type = "table", name = "grid", column_count = side.columns, style = "slot_table" }
+		grid.raise_hover_events = true
+	end
 
+	-- The guide: half-slots under the quickbar's columns only, with the same gap in the middle as the quickbar has.
 	local guide = body.add{ type = "flow", name = "guide", direction = "horizontal" }
 	guide.style.horizontal_spacing = 0
 	guide.raise_hover_events = true
-	addSpacer(guide, "spacer", LEFT_COLUMNS * slot, QUICKBAR.guide_height, false)
-	for _ = 1, width do
-		local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
-		g.style.height = QUICKBAR.guide_height
-		g.ignored_by_interaction = true
+	addSpacer(guide, "spacer", padding.left + LEFT_COLUMNS * slot, QUICKBAR.guide_height, false)
+	local function addGuideSlots(count)
+		for _ = 1, count do
+			local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
+			g.style.height = QUICKBAR.guide_height
+			g.ignored_by_interaction = true
+		end
 	end
+	addGuideSlots(layout.firstHalf)
+	addSpacer(guide, "gap", QUICKBAR.bar_gap, QUICKBAR.guide_height, false)
+	addGuideSlots(layout.secondHalf)
 
-	s.columns = columns
+	frame.tags = { padding = padding }
+	s.columns = layout.leftColumns + layout.rightColumns
 	return frame
 end
 
 -- Where to put the frame until the player has dragged it somewhere: a guess that centres the quickbar's slots on screen.
-local function guessLocation(player, rows, width)
+local function guessLocation(player, frame, rows, width)
 	local scale = player.display_scale or 1
 	local res = player.display_resolution
 	local slot = QUICKBAR.slot_size * scale
-	local firstSlotX = (res.width - width * slot) / 2
+	local padding = frame.tags.padding
+	local firstSlotX = (res.width - width * slot - QUICKBAR.bar_gap * scale) / 2
 	local topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
 	return {
-		x = math.floor(firstSlotX - LEFT_COLUMNS * slot),
-		y = math.floor(topRowY - (STEPS.UP + 1) * slot - QUICKBAR.header_height * scale),
+		x = math.floor(firstSlotX - LEFT_COLUMNS * slot - padding.left * scale),
+		y = math.floor(topRowY - (STEPS.UP + 1) * slot - (padding.top + QUICKBAR.header_height + QUICKBAR.header_gap + padding.bottom) * scale),
 	}
 end
 
@@ -419,7 +466,10 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	local width = player.quick_bar_width or 10
 	local rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
 	local side = math.max(STEPS.LEFT, STEPS.RIGHT)
-	local columns = LEFT_COLUMNS + width + side
+	-- The quickbar is drawn as two tables of slots with a small gap between them, so the grid is split the same way.
+	local firstHalf = math.floor(width / 2)
+	local layout = { firstHalf = firstHalf, secondHalf = width - firstHalf, leftColumns = LEFT_COLUMNS + firstHalf, rightColumns = (width - firstHalf) + side }
+	local columns = layout.leftColumns + layout.rightColumns
 	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
 	local slot = QUICKBAR.slot_size
 	-- The "always show as a panel" setting is for testing the panel without relying on hover detection.
@@ -432,18 +482,25 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 		frame = nil
 	end
 	if frame == nil then
-		frame = createFrame(player, s, columns, width)
+		frame = createFrame(player, s, layout)
 		storage.hud_sketch_location = storage.hud_sketch_location or {}
-		frame.location = storage.hud_sketch_location[player.index] or guessLocation(player, rows, width)
+		frame.location = storage.hud_sketch_location[player.index] or guessLocation(player, frame, rows, width)
 	end
 
 	local left, right, up = neighbours.LEFT, neighbours.RIGHT, neighbours.UP
-	local grid = frame.body.wrap.grid
-	grid.clear()
+	local halves = frame.body.window.content.inset.halves
+	local leftGrid, rightGrid = halves.left.grid, halves.right.grid
+	leftGrid.clear()
+	rightGrid.clear()
+	-- Each table fills row by row, so adding a whole row's cells in column order puts each in the right half.
+	local function gridFor(c)
+		if c <= layout.leftColumns then return leftGrid end
+		return rightGrid
+	end
 	-- Tier rows: furthest first (top of the grid).
 	for r = STEPS.UP, 1, -1 do
 		for c = 1, columns do
-			if c == anchorColumn and up[r] ~= nil then addItemCell(grid, up[r], false) else addSpacer(grid, nil, slot, slot, panel) end
+			if c == anchorColumn and up[r] ~= nil then addItemCell(gridFor(c), up[r], false) else addSpacer(gridFor(c), nil, slot, slot, panel) end
 		end
 	end
 	-- The held item's row, with its variants either side.
@@ -451,7 +508,7 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 		local d = c - anchorColumn
 		local name
 		if d == 0 then name = centreName elseif d < 0 then name = left[-d] else name = right[d] end
-		if name ~= nil then addItemCell(grid, name, d == 0) else addSpacer(grid, nil, slot, slot, panel) end
+		if name ~= nil then addItemCell(gridFor(c), name, d == 0) else addSpacer(gridFor(c), nil, slot, slot, panel) end
 	end
 	-- Tiers below are not shown: the frame has to end at the alignment guide, which sits on the quickbar.
 
