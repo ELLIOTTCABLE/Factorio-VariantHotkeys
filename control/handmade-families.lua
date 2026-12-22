@@ -77,21 +77,11 @@ return {
 		{ from = "fluid-wagon", dir = "DOWN", to = "rail-support" },
 	}),
 
-	-- Inserters
-	tiers("inserters", { "burner-inserter", "inserter", "fast-inserter", "bulk-inserter", "stack-inserter" }, {
-		{ from = "burner-inserter", dir = "RIGHT", to = "long-handed-inserter" },
-		{ from = "burner-inserter", dir = "LEFT", to = "long-handed-inserter" },
-		{ from = "inserter", dir = "RIGHT", to = "long-handed-inserter" },
-		{ from = "inserter", dir = "LEFT", to = "long-handed-inserter" },
-		{ from = "fast-inserter", dir = "RIGHT", to = "long-handed-inserter" },
-		{ from = "fast-inserter", dir = "LEFT", to = "long-handed-inserter" },
-		{ from = "bulk-inserter", dir = "RIGHT", to = "long-handed-inserter" },
-		{ from = "bulk-inserter", dir = "LEFT", to = "long-handed-inserter" },
-		{ from = "stack-inserter", dir = "RIGHT", to = "long-handed-inserter" },
-		{ from = "stack-inserter", dir = "LEFT", to = "long-handed-inserter" },
-		{ from = "long-handed-inserter", dir = "RIGHT", to = "fast-inserter" },
-		{ from = "long-handed-inserter", dir = "LEFT", to = "fast-inserter" },
-	}),
+	-- Inserters: the long-handed inserter sits level with the fast inserter, so it's beside every tier of the main line.
+	{ id = "inserters", variants = {
+		{ "burner-inserter", "inserter", "fast-inserter", "bulk-inserter", "stack-inserter", anchor = "fast-inserter" },
+		{ "long-handed-inserter" },
+	} },
 
 	-- Power
 	row("steam", { "boiler", "steam-engine" }),
@@ -193,13 +183,17 @@ return {
 	tiers("engines", { "iron-gear-wheel", "engine-unit", "electric-engine-unit" }, {
 		{ from = "iron-gear-wheel", dir = "DOWN", to = "iron-plate" },
 	}),
-	row("engines-side", { "engine-unit", "electric-engine-unit", "flying-robot-frame" }),
-	tiers("robots", { "flying-robot-frame", "logistic-robot", "roboport" }),
-	row("roboport-radar", { "roboport", "radar" }, {
+	-- The construction robot is beside the logistic robot. Its sideways links from the robot frame and roboport are
+	-- replaced by the two families after it.
+	{ id = "robots", variants = {
+		{ "flying-robot-frame", "logistic-robot", "roboport", anchor = "logistic-robot" },
+		{ "construction-robot" },
+	}, links = {
 		{ from = "construction-robot", dir = "UP", to = "roboport" },
 		{ from = "construction-robot", dir = "DOWN", to = "flying-robot-frame" },
-	}),
-	row("robots-side", { "logistic-robot", "construction-robot" }),
+	} },
+	row("engines-side", { "engine-unit", "electric-engine-unit", "flying-robot-frame" }),
+	row("roboport-radar", { "roboport", "radar" }),
 
 	-- Chemicals
 	row("chemicals", { "plastic-bar", "sulfur", "battery" }, {
@@ -278,15 +272,13 @@ return {
 	}),
 
 	-- Turrets and their ammo
-	tiers("magazines", { "firearm-magazine", "piercing-rounds-magazine", "uranium-rounds-magazine" }),
+	-- The gun turret is beside every tier of magazine.
+	{ id = "magazines", variants = {
+		{ "firearm-magazine", "piercing-rounds-magazine", "uranium-rounds-magazine" },
+		{ "gun-turret" },
+	} },
 	tiers("rockets", { "rocket", "explosive-rocket", "atomic-bomb" }),
 	tiers("turrets", { "gun-turret", "laser-turret", "flamethrower-turret", "artillery-turret", "rocket-turret", "tesla-turret", "railgun-turret" }),
-	row("gun-turret", { "firearm-magazine", "gun-turret" }, {
-		{ from = "piercing-rounds-magazine", dir = "RIGHT", to = "gun-turret" },
-		{ from = "piercing-rounds-magazine", dir = "LEFT", to = "gun-turret" },
-		{ from = "uranium-rounds-magazine", dir = "RIGHT", to = "gun-turret" },
-		{ from = "uranium-rounds-magazine", dir = "LEFT", to = "gun-turret" },
-	}),
 	row("artillery", { "artillery-shell", "artillery-turret" }),
 	row("rocket-turret", { "rocket", "rocket-turret", "rocket-launcher" }, {
 		{ from = "explosive-rocket", dir = "RIGHT", to = "rocket-turret" },
