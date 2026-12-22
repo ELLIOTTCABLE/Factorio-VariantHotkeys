@@ -1,7 +1,5 @@
-local HandmadeMode = require("control/handmade-arrangement") ---@as TransitionTable
+local HandmadeModes = require("control/handmade-arrangement")
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
-local FactoriopediaLoopingMode = FactoriopediaModes.LOOPING ---@as TransitionTable
-local FactoriopediaNonLoopingMode = FactoriopediaModes.NON_LOOPING ---@as TransitionTable
 
 ------------------------------------------------------------------------
 -- Functions to change held item/ghost.
@@ -127,16 +125,21 @@ local function handleEvent(event, transitionKey)
 	local player = game.get_player(event.player_index)
 	if player == nil or not player.valid then return end
 
-	local playerMode = player.mod_settings["VariantHotkeys-mode"].value
-	if playerMode == "factoriopedia-non-looping" then
-		transitionDict = FactoriopediaNonLoopingMode
-	elseif playerMode == "factoriopedia-looping" then
-		transitionDict = FactoriopediaLoopingMode
-	elseif playerMode == "handmade" then
-		transitionDict = HandmadeMode
+	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
+	local looping = player.mod_settings["VariantHotkeys-looping"].value
+	local modes
+	if arrangement == "factoriopedia" then
+		modes = FactoriopediaModes
+	elseif arrangement == "handmade" then
+		modes = HandmadeModes
 	else
-		log("Error: unknown player mode: " .. playerMode)
+		log("Error: unknown player mode: " .. arrangement)
 		return
+	end
+	if looping then
+		transitionDict = modes.LOOPING
+	else
+		transitionDict = modes.NON_LOOPING
 	end
 	tryChangeItem(player, transitionDict[transitionKey])
 end
