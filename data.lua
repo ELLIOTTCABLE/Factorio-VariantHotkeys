@@ -59,14 +59,3 @@ data:extend({
 		linked_game_control = "reverse-rotate",
 	},
 })
-
--- Sketch HUD: the faint dark disc drawn behind the icons around the cursor. NOTE the path contains this mod's name from info.json.
-data:extend({
-	{
-		type = "sprite",
-		name = "VariantHotkeys-hud-sketch-disc",
-		filename = "__VariantHotkeys-ec__/graphics/hud-sketch-disc.png",
-		size = 512,
-		flags = { "no-crop" },
-	},
-})

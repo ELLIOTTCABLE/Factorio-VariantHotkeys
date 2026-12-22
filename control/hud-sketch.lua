@@ -1,5 +1,5 @@
 -- THROWAWAY SKETCH: two experimental HUDs showing the neighbours of the held item after a hotkey press.
--- Remove this file, its `require` and its uses in control.lua, the "hud-sketch" entries in data.lua, settings.lua and the locale, and graphics/hud-sketch-disc.png to remove it entirely.
+-- Remove this file, its `require` and its uses in control.lua, and the "hud-sketch" entries in data.lua, settings.lua and the locale, to remove it entirely.
 --
 -- Sketch A ("cursor"): item icons drawn in the world around the mouse cursor with LuaRendering.
 -- Sketch B ("quickbar"): a T of item slots above the quickbar. It is a normal GUI frame with its chrome hidden; hovering it for a moment shows the chrome
@@ -28,13 +28,8 @@ local CURSOR = {
 	icon_size = 1.0, -- Width/height of the nearest icon.
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
 	alpha = { 0.9, 0.6, 0.4 }, -- Icon opacity per step.
-	-- Background: one faint dark disc behind everything, with a clear hole in the middle for the held ghost, strongest just outside the hole and fading to nothing at the rim.
-	disc_sprite = "VariantHotkeys-hud-sketch-disc", -- graphics/hud-sketch-disc.png: the image spans 9 tiles; hole 1.5 tiles across; rim at 4.5 tiles from the centre.
-	disc_size = 9, -- Drawn width/height in tiles. Change this to scale the whole disc (the hole scales with it).
-	disc_alpha = 1.0, -- Multiplier on the image's own opacity (which peaks at 0.6 just outside the hole).
 	far_north = 100000, -- For buildings: how far north (tiles) the fixed point the sprites face is. This is what stops the cross turning when the building is rotated.
 	render_layer = "226", -- Icons: the "cursor" layer, the highest named one.
-	disc_render_layer = "225", -- Disc: one layer below, so it can never be drawn over an icon (within one layer the game picks the order itself).
 	-- For items that aren't placed in the world, the game draws the held icon with its top-left corner at the mouse pointer, and mods can't ask where. Measured from a screenshot, so a GUESS.
 	item_centre_px = { 16, 18 }, -- From the pointer tip to the centre of the held icon (right, down), in pixels.
 	pixels_per_tile = 32, -- At zoom 1.
@@ -201,7 +196,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, cursor, direct
 		lock.expires = game.tick + ttl
 	end
 
-	local function draw(sprite, ox, oy, width, height, tint, layer)
+	local function draw(sprite, ox, oy, width, height, tint)
 		local args = {
 			sprite = sprite,
 			surface = player.surface,
@@ -209,7 +204,7 @@ local function drawCursor(player, s, neighbours, ttl, centreName, cursor, direct
 			sprite_width = width,
 			sprite_height = height,
 			tint = tint,
-			render_layer = layer or CURSOR.render_layer,
+			render_layer = CURSOR.render_layer,
 			time_to_live = ttl,
 		}
 		if buildable then
@@ -225,13 +220,6 @@ local function drawCursor(player, s, neighbours, ttl, centreName, cursor, direct
 		if obj then s.renders[#s.renders + 1] = obj end
 	end
 
-	-- Disc first, and on a lower layer, so the icons draw on top of it. Only if there is anything to show.
-	local any = false
-	for _, names in pairs(neighbours) do any = any or #names > 0 end
-	if any and helpers.is_valid_sprite_path(CURSOR.disc_sprite) then
-		local a = CURSOR.disc_alpha
-		draw(CURSOR.disc_sprite, baseX, baseY, CURSOR.disc_size, CURSOR.disc_size, { r = a, g = a, b = a, a = a }, CURSOR.disc_render_layer)
-	end
 	for key, names in pairs(neighbours) do
 		local v = DIRECTION_VECTORS[key]
 		for i, name in ipairs(names) do
