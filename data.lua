@@ -43,14 +43,13 @@ data:extend({
 	},
 })
 
--- Sketch HUD: lets control/hud-sketch.lua see where left clicks land on screen, to learn where the quickbar is. Does not consume the click.
+-- Sketch HUD: the faint dark disc drawn behind the icons around the cursor. NOTE the path contains this mod's name from info.json.
 data:extend({
 	{
-		type = "custom-input",
-		name = "VariantHotkeys-hud-sketch-click",
-		key_sequence = "mouse-button-1",
-		consuming = "none",
-		hidden = true,
-		order = "z",
+		type = "sprite",
+		name = "VariantHotkeys-hud-sketch-disc",
+		filename = "__VariantHotkeys-ec__/graphics/hud-sketch-disc.png",
+		size = 512,
+		flags = { "no-crop" },
 	},
 })
