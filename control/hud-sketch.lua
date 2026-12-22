@@ -52,6 +52,7 @@ local QUICKBAR = {
 	-- which all switch to the hidden style while only the T shows.
 	hidden_style = "invisible_frame",
 	window_style = "frame", -- The window itself, left exactly as the game defines it.
+	window_padding = { top = 4, right = 8, bottom = 8, left = 8 }, -- That style's padding, copied from core/prototypes/style.lua ("frame"). Used when the game won't tell us.
 	inset_style = "deep_frame_in_shallow_frame", -- The dark inset area inside the window.
 	half_style = "shortcut_bar_inner_panel", -- Each half of the grid: a faint square for every empty cell, as in the game's own shortcut bar.
 	cell_style = "slot_button",
@@ -388,14 +389,16 @@ local function createFrame(player, s, layout)
 	body.style.vertical_spacing = 0
 	body.raise_hover_events = true
 
-	-- The window is made with its visible style first, so we can read the padding the game gives it.
+	-- The window is made with its visible style first, so we can ask the game what padding it gives it. In practice the game answers nil for a padding
+	-- that hasn't been set on the element itself (found by testing), so fall back to the values in the game's definition of that style.
 	local window = body.add{ type = "frame", name = "window", direction = "vertical", style = QUICKBAR.window_style }
 	window.raise_hover_events = true
+	local fallback = QUICKBAR.window_padding
 	local padding = {
-		top = window.style.top_padding,
-		right = window.style.right_padding,
-		bottom = window.style.bottom_padding,
-		left = window.style.left_padding,
+		top = window.style.top_padding or fallback.top,
+		right = window.style.right_padding or fallback.right,
+		bottom = window.style.bottom_padding or fallback.bottom,
+		left = window.style.left_padding or fallback.left,
 	}
 	local content = window.add{ type = "flow", name = "content", direction = "vertical" }
 	content.style.vertical_spacing = QUICKBAR.header_gap
