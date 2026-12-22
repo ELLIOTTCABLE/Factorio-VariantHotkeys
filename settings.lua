@@ -14,4 +14,18 @@ data:extend{
         setting_type = "runtime-per-user",
         default_value = false,
     },
+    {
+        order = "c",
+        name = "VariantHotkeys-keep-held-quality",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
+    },
+    {
+        order = "d",
+        name = "VariantHotkeys-match-hovered-quality",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
+    },
 }
