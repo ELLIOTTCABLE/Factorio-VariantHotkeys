@@ -59,13 +59,13 @@ local QUICKBAR = {
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
 	title = "Variants HUD",
-	info_tooltip = "This shows the variants and tiers of the item in your cursor, above its slot in your quickbar. "
-		.. "It moves sideways to sit above whichever slot holds that kind of item.\n\n"
-		.. "To line it up with your quickbar: hover over this title bar, and a row of half-height slots appears below the window. "
-		.. "Drag the window until those cover the top half of your quickbar's top row.\n\n"
-		.. "If you'd rather it stayed in one place, set \"Variants HUD\" to \"Panel\" in the mod's settings.",
+	info_tooltip = "Shows the variants and tiers of the item in your cursor, above a matching slot in your quickbar. "
+		.. "It always renders above whichever slot holds that kind of item.\n\n"
+		.. "To line this panel up with your quickbar: hover over this title bar, and a row of half-height 'alignment slots' appear below; "
+		.. "drag this panel until those cover the top half of your quickbar's top row.\n\n"
+		.. "(If you'd rather this panel stayed in one place, set \"Variants HUD\" to \"Simple panel\" in the mod's settings.)",
 	info_tooltip_free = "This shows the variants and tiers of the item in your cursor. Drag it wherever you like.\n\n"
-		.. "It can also sit above your quickbar and follow the slot holding that kind of item: set \"Variants HUD\" to \"Above quickbar\" in the mod's settings.",
+		.. "It can also sit above your quickbar and follow the slot holding that kind of item: set \"Variants HUD\" to \"Quickbar panel\" in the mod's settings.",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
