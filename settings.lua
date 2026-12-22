@@ -44,6 +44,13 @@ data:extend{
         default_value = "both",
     },
     {
+        order = "z-ab",
+        name = "VariantHotkeys-hud-sketch-snap",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
+    },
+    {
         order = "z-b",
         name = "VariantHotkeys-hud-sketch-ticks",
         type = "int-setting",

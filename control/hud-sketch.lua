@@ -22,6 +22,8 @@ local CURSOR = {
 	icon_size = 1.0, -- Width/height of the nearest icon, in tiles (uses sprite_width/sprite_height, so no need to know icon pixel size).
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
 	alpha = { 0.9, 0.6, 0.4 }, -- Opacity per step.
+	counter_rotate = true, -- Snapped mode only: the game rotates "build-cursor" offsets by the held entity's direction; undo that so left stays left. Set false if the cross comes out rotated the wrong way.
+	only_when_buildable = false, -- Snapped mode only: also set render_mode = "build-cursor" (the docs recommend it; it hides the icons unless a buildable item is held).
 	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
 }
 
@@ -112,7 +114,18 @@ end
 
 local DIRECTION_VECTORS = { LEFT = { -1, 0 }, RIGHT = { 1, 0 }, UP = { 0, -1 }, DOWN = { 0, 1 } }
 
-local function drawCursor(player, s, neighbours, ttl)
+-- Rotates an offset by minus the given defines.direction (16 steps per turn), to cancel the rotation the game applies to "build-cursor" offsets.
+local function unrotate(x, y, direction)
+	local theta = (direction or 0) / 16 * 2 * math.pi
+	local c, sn = math.cos(theta), math.sin(theta)
+	return x * c + y * sn, -x * sn + y * c
+end
+
+local function drawCursor(player, s, neighbours, ttl, centreName, direction)
+	-- Snapped: follow the build cursor (the grid-snapped ghost) instead of the raw mouse position. Only for things that are placed in the world.
+	local proto = prototypes.item[centreName]
+	local snapped = player.mod_settings["VariantHotkeys-hud-sketch-snap"].value
+		and proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil)
 	for key, names in pairs(neighbours) do
 		local v = DIRECTION_VECTORS[key]
 		for i, name in ipairs(names) do
@@ -121,7 +134,13 @@ local function drawCursor(player, s, neighbours, ttl)
 			local a = CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha]
 			local obj = rendering.draw_sprite{
 				sprite = "item/" .. name,
-				target = { type = "cursor", offset = { v[1] * dist, v[2] * dist } },
+				target = (function()
+					local ox, oy = v[1] * dist, v[2] * dist
+					if not snapped then return { type = "cursor", offset = { ox, oy } } end
+					if CURSOR.counter_rotate then ox, oy = unrotate(ox, oy, direction) end
+					return { type = "build-cursor", offset = { ox, oy } }
+				end)(),
+				render_mode = (snapped and CURSOR.only_when_buildable) and "build-cursor" or nil,
 				surface = player.surface,
 				players = { player },
 				sprite_width = size,
@@ -246,7 +265,8 @@ end
 
 ---@param player LuaPlayer
 ---@param tables table Direction-keyed transition table for the player's current mode.
-function HudSketch.show(player, tables)
+---@param direction defines.direction? The cursor direction from the input event, if any.
+function HudSketch.show(player, tables, direction)
 	if player == nil or not player.valid then return end
 	local s = state(player.index)
 	clearAll(player, s)
@@ -260,7 +280,7 @@ function HudSketch.show(player, tables)
 	local neighbours = {}
 	for key in pairs(STEPS) do neighbours[key] = walk(tables, key, name) end
 
-	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl) end
+	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl, name, direction) end
 	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours) end
 	s.expires = game.tick + ttl
 end
