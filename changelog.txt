@@ -7,13 +7,13 @@ Date: 2026-12-21
     - Split the Mode setting into Arrangement and a separate "Loop around at the ends" toggle. Handmade arrangement can now be non-looping too. Your previous Mode choice is carried over.
     - Handmade arrangement now skips items that aren't in the game (e.g. with Quality or Recycler disabled), and unresearched items when Factoriopedia hides them.
     - Added settings to keep the quality of the held item, and to match the quality of the hovered entity. Both enabled by default.
-    - Added the Variants HUD: after a hotkey press, briefly shows the items you can switch to. It can sit above your quickbar and line up with the slot holding that kind of item, be a small panel you place yourself, or be drawn around your cursor. Hover over it to drag it or click an item in it. See the "Variants HUD" setting.
+    - Added the Variants HUD: after a hotkey press, briefly shows the items you can switch to (i.e. preview what the hotkeys will do if pressed.) It can sit above your quickbar and line up with the slot holding that kind of item, be a small panel you place yourself, or be drawn around your cursor.
     - Added Hybrid arrangement, which uses the Handmade arrangement for any items with custom config, and the Factoriopedia arrangement for everything else.
     - Handmade arrangement now picks up belt, underground, splitter, assembling machine and module tiers added by other mods.
     - Handmade arrangement has been refactored to be more data-driven (but the resulting layout is retained in the default config, so your muscle-memory should survive), including support for base-game ItemPrototypeFilters.
     - Other mods can add their own families of items to the Handmade arrangement, or change the built-in ones, with a "VariantHotkeys.families" mod-data prototype.
   Changes:
-    - Hovering over an entity of higher quality now gives you an item of that quality; previously this always gave normal quality.
+    - Hovering over an entity of higher quality now gives you an item of that quality; previously this always gave normal quality. (This was set for parity with the existing behaviour of non-hover switching; and to respect a previously non-functional line.)
     - Switching items now goes through the game's pipette, so clearing the cursor returns the items to the slot they came from.
     - No longer changes the weight of green wire.
     - Forked as "VariantHotkeys-ec". Settings and keybindings are shared with the original mod.
