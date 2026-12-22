@@ -58,7 +58,7 @@ local QUICKBAR = {
 	cell_style = "slot_button",
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
-	title = "Variant Hotkeys - drag so the half-slots cover the top of your quickbar",
+	title = "Variants HUD",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
