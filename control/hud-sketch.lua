@@ -44,6 +44,7 @@ local QUICKBAR = {
 	guide_height = 20, -- Height of the alignment guide's half-slots.
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
 	leave_grace = 10, -- Ticks the mouse may be off the HUD (e.g. crossing a gap) before it counts as having left.
+	guide_linger = 30, -- Ticks the alignment guide stays after the mouse leaves the title bar.
 	stale_after = 900, -- Safety net: if we believe the mouse is inside but hear nothing for this many ticks, assume we missed it leaving.
 	-- The outer frame is always invisible (so the area around the guide stays see-through). Inside it is an ordinary window, made of these stock styles,
 	-- which all switch to the hidden style while only the T shows.
@@ -628,14 +629,21 @@ local function isOurs(element)
 	return false
 end
 
--- The alignment guide only shows while the mouse is on the title bar (the title, the info icon or the drag handle), which is also where it is while dragging.
+-- The alignment guide shows while the mouse is on the title bar (the title, the info icon or the drag handle), which is also where it is while
+-- dragging. It lingers for a moment after the mouse leaves, so it doesn't flicker as the mouse crosses the gaps between those elements.
 local function setOverHandle(event, over)
 	local name = event.element.name
 	if name ~= "title" and name ~= "info" and name ~= "drag" then return end
 	local s = state(event.player_index)
-	s.overHandle = over
-	local frame = getFrame(game.get_player(event.player_index))
-	if frame ~= nil then frame.body.guide.visible = over and s.mode == "panel" end
+	if over then
+		s.overHandle = true
+		s.guideHideAt = nil
+		local frame = getFrame(game.get_player(event.player_index))
+		if frame ~= nil then frame.body.guide.visible = s.mode == "panel" end
+	else
+		-- Keep overHandle set until the linger runs out; the tick handler hides the guide then.
+		s.guideHideAt = event.tick + QUICKBAR.guide_linger
+	end
 end
 
 script.on_event(defines.events.on_gui_hover, function(event)
@@ -687,6 +695,12 @@ script.on_nth_tick(5, function(event)
 			local player = game.get_player(playerIndex)
 			local frame = getFrame(player)
 			if frame ~= nil then
+				if s.guideHideAt ~= nil and tick >= s.guideHideAt then
+					-- The mouse left the title bar a moment ago and hasn't come back: hide the alignment guide.
+					s.guideHideAt = nil
+					s.overHandle = false
+					frame.body.guide.visible = false
+				end
 				if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then
 					-- Testing aid: keep the panel up until the setting is turned off.
 					s.expires = tick + (s.ttl or 90)
