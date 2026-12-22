@@ -41,18 +41,20 @@ local CURSOR = {
 -- Sketch B (quickbar). Sizes are in GUI units (pixels at display scale 1).
 local QUICKBAR = {
 	slot_size = 40, -- Width/height of one quickbar slot (style "slot_button" is size 40).
-	header_height = 28, -- Height reserved for the title bar. Reserved even while it is hidden, so nothing shifts when it appears.
-	padding = 4, -- Padding inside the frame; the same whether or not the chrome is showing.
+	header_height = 36, -- Height reserved for the title bar. Reserved even while it is hidden, so nothing shifts when it appears.
+	header_padding = 4, -- Padding inside the title bar.
 	guide_height = 20, -- Height of the alignment guide's half-slots.
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
 	leave_grace = 10, -- Ticks the mouse may be off the HUD (e.g. crossing a gap) before it counts as having left.
 	stale_after = 900, -- Safety net: if we believe the mouse is inside but hear nothing for this many ticks, assume we missed it leaving.
-	tee_frame_style = "invisible_frame", -- Frame style while only the T shows.
-	panel_frame_style = "frame", -- Frame style once the chrome shows.
+	-- The outer frame is always invisible (so the area around the guide stays see-through); the chrome is these two inner pieces changing style.
+	hidden_style = "invisible_frame", -- Both pieces while only the T shows.
+	header_style = "frame", -- The title bar once the chrome shows.
+	grid_style = "slot_button_deep_frame", -- The inset area behind the T once the chrome shows: dark, with a faint square for every empty cell.
 	cell_style = "slot_button",
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
-	title = "Variant Hotkeys - drag me so the bottom row sits on your quickbar",
+	title = "Variant Hotkeys - drag so the half-slots cover the top of your quickbar",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
@@ -118,8 +120,13 @@ end
 local function getFrame(player)
 	if player == nil or not player.valid then return nil end
 	local frame = player.gui.screen[FRAME_NAME]
-	if frame ~= nil and frame.valid then return frame end
-	return nil
+	if frame == nil or not frame.valid then return nil end
+	-- A frame saved by an earlier version of this sketch has a different layout inside; throw it away rather than trip over it.
+	if frame.body == nil or frame.body.wrap == nil or frame.body.guide == nil then
+		frame.destroy()
+		return nil
+	end
+	return frame
 end
 
 local function clearFrame(player, s)
@@ -306,28 +313,33 @@ local function findInQuickbar(player, family)
 	return math.max(rows, 1), foundSlot
 end
 
--- The frame's layout is the same in both modes, so the T never moves when the chrome appears:
---   header   fixed height; holds the title and drag handle, which are only visible in panel mode
---   grid     table of slot-sized cells: LEFT_COLUMNS columns, then one per quickbar slot, then room for neighbours spilling rightwards;
+-- The frame's layout is the same in both modes, so the T never moves when the chrome appears. The outer frame is always invisible, with no padding:
+--   header   fixed height; a title bar holding the title and drag handle. Invisible, and its contents hidden, while only the T shows.
+--   wrap     the inset area holding the grid. Invisible while only the T shows.
+--     grid   table of slot-sized cells: LEFT_COLUMNS columns, then one per quickbar slot, then room for neighbours spilling rightwards;
 --            STEPS.UP rows of tiers above, then the row holding the held item and its variants
---   bottom   fixed height; under "slot -1" the tiers below, and under the quickbar's columns the alignment guide (only visible in panel mode)
--- The player lines the guide up with the top row of their quickbar; the T's centre row is then directly above the bar.
+--   guide    a row of half-height slots under the quickbar's columns, only visible in panel mode. Nothing comes below it.
+-- The game draws mod GUIs over the quickbar, so the player drags the panel until the guide's half-slots cover the top halves of their quickbar's top
+-- row; the T's centre row is then directly above the bar.
 
 local function applyMode(frame, panel)
-	frame.style = panel and QUICKBAR.panel_frame_style or QUICKBAR.tee_frame_style
-	frame.style.padding = QUICKBAR.padding
 	local body = frame.body
-	body.header.title.visible = panel
-	body.header.drag.visible = panel
-	body.bottom.guide.visible = panel
+	local header = body.header
+	-- Changing an element's style may reset the sizes set on it, so set them again each time.
+	header.style = panel and QUICKBAR.header_style or QUICKBAR.hidden_style
+	header.style.height = QUICKBAR.header_height
+	header.style.width = (frame.tags.columns or 1) * QUICKBAR.slot_size
+	header.style.padding = QUICKBAR.header_padding
+	header.title.visible = panel
+	header.drag.visible = panel
+	body.wrap.style = panel and QUICKBAR.grid_style or QUICKBAR.hidden_style
+	body.wrap.style.padding = 0
+	body.guide.visible = panel
 	-- While only the T shows, the empty parts let clicks through to the world. As a panel, it behaves as a panel.
-	-- Only leaf elements are made click-through. EXPERIMENT: the containers (frame, body, grid, bottom) used to be click-through too, and hovering the item
-	-- buttons then did nothing; the suspicion is that a click-through container makes everything inside it click-through as well.
-	body.header.ignored_by_interaction = not panel
-	for _, parent in pairs{ body.grid, body.bottom, body.bottom.down } do
-		for _, child in pairs(parent.children) do
-			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
-		end
+	-- Only leaf elements are made click-through: a click-through container makes everything inside it deaf to the mouse as well (found by testing).
+	header.ignored_by_interaction = not panel
+	for _, child in pairs(body.wrap.grid.children) do
+		if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
 	end
 end
 
@@ -353,40 +365,33 @@ end
 
 local function createFrame(player, s, columns, width)
 	local slot = QUICKBAR.slot_size
-	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.tee_frame_style }
+	local frame = player.gui.screen.add{ type = "frame", name = FRAME_NAME, style = QUICKBAR.hidden_style, tags = { columns = columns } }
+	frame.style.padding = 0
 	frame.raise_hover_events = true
 	local body = frame.add{ type = "flow", name = "body", direction = "vertical" }
 	body.style.vertical_spacing = 0
 	body.raise_hover_events = true
 
-	local header = body.add{ type = "flow", name = "header", direction = "horizontal" }
-	header.style.height = QUICKBAR.header_height
-	header.style.width = columns * slot
+	local header = body.add{ type = "frame", name = "header", direction = "horizontal", style = QUICKBAR.hidden_style }
 	header.raise_hover_events = true
 	local title = header.add{ type = "label", name = "title", caption = QUICKBAR.title, style = "frame_title" }
 	title.drag_target = frame
 	title.raise_hover_events = true
 	local drag = header.add{ type = "empty-widget", name = "drag", style = "draggable_space_header" }
 	drag.style.horizontally_stretchable = true
-	drag.style.height = QUICKBAR.header_height - 4
+	drag.style.height = QUICKBAR.header_height - 2 * QUICKBAR.header_padding - 4
 	drag.drag_target = frame
 	drag.raise_hover_events = true
 
-	local grid = body.add{ type = "table", name = "grid", column_count = columns, style = "slot_table" }
+	local wrap = body.add{ type = "frame", name = "wrap", direction = "vertical", style = QUICKBAR.hidden_style }
+	wrap.raise_hover_events = true
+	local grid = wrap.add{ type = "table", name = "grid", column_count = columns, style = "slot_table" }
 	grid.raise_hover_events = true
 
-	local bottom = body.add{ type = "flow", name = "bottom", direction = "horizontal" }
-	bottom.style.horizontal_spacing = 0
-	bottom.style.height = STEPS.DOWN * slot
-	bottom.raise_hover_events = true
-	addSpacer(bottom, "spacer", (LEFT_COLUMNS - 1) * slot, slot, false)
-	local down = bottom.add{ type = "flow", name = "down", direction = "vertical" }
-	down.style.vertical_spacing = 0
-	down.style.width = slot
-	down.raise_hover_events = true
-	local guide = bottom.add{ type = "flow", name = "guide", direction = "horizontal" }
+	local guide = body.add{ type = "flow", name = "guide", direction = "horizontal" }
 	guide.style.horizontal_spacing = 0
 	guide.raise_hover_events = true
+	addSpacer(guide, "spacer", LEFT_COLUMNS * slot, QUICKBAR.guide_height, false)
 	for _ = 1, width do
 		local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
 		g.style.height = QUICKBAR.guide_height
@@ -405,15 +410,14 @@ local function guessLocation(player, rows, width)
 	local firstSlotX = (res.width - width * slot) / 2
 	local topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
 	return {
-		x = math.floor(firstSlotX - LEFT_COLUMNS * slot - QUICKBAR.padding * scale),
-		y = math.floor(topRowY - (STEPS.UP + 1) * slot - (QUICKBAR.header_height + QUICKBAR.padding) * scale),
+		x = math.floor(firstSlotX - LEFT_COLUMNS * slot),
+		y = math.floor(topRowY - (STEPS.UP + 1) * slot - QUICKBAR.header_height * scale),
 	}
 end
 
 local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFamily)
 	local width = player.quick_bar_width or 10
 	local rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
-	local inBar = foundSlot ~= nil
 	local side = math.max(STEPS.LEFT, STEPS.RIGHT)
 	local columns = LEFT_COLUMNS + width + side
 	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
@@ -433,9 +437,8 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 		frame.location = storage.hud_sketch_location[player.index] or guessLocation(player, rows, width)
 	end
 
-	local body = frame.body
-	local left, right, up, down = neighbours.LEFT, neighbours.RIGHT, neighbours.UP, neighbours.DOWN
-	local grid = body.grid
+	local left, right, up = neighbours.LEFT, neighbours.RIGHT, neighbours.UP
+	local grid = frame.body.wrap.grid
 	grid.clear()
 	-- Tier rows: furthest first (top of the grid).
 	for r = STEPS.UP, 1, -1 do
@@ -450,12 +453,7 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 		if d == 0 then name = centreName elseif d < 0 then name = left[-d] else name = right[d] end
 		if name ~= nil then addItemCell(grid, name, d == 0) else addSpacer(grid, nil, slot, slot, panel) end
 	end
-	-- Tiers below only fit when the HUD sits beside the bar, not above it.
-	local downFlow = body.bottom.down
-	downFlow.clear()
-	for r = 1, STEPS.DOWN do
-		if not inBar and down[r] ~= nil then addItemCell(downFlow, down[r], false) else addSpacer(downFlow, nil, slot, slot, panel) end
-	end
+	-- Tiers below are not shown: the frame has to end at the alignment guide, which sits on the quickbar.
 
 	applyMode(frame, panel)
 end
@@ -521,17 +519,8 @@ local function isOurs(element)
 	return false
 end
 
--- DIAGNOSTIC: writes one line to factorio-current.log per GUI event on the HUD, so we can see which events the game actually sends.
-local function trace(what, event)
-	local element = event.element
-	local described = "?"
-	if element ~= nil and element.valid then described = element.type .. " '" .. (element.name or "") .. "'" end
-	log("VariantHotkeys hud-sketch: " .. what .. " " .. described .. " tick " .. event.tick)
-end
-
 script.on_event(defines.events.on_gui_hover, function(event)
 	if not isOurs(event.element) then return end
-	trace("hover", event)
 	local s = state(event.player_index)
 	s.inside = true
 	s.insideSince = s.insideSince or event.tick
@@ -540,7 +529,6 @@ end)
 
 script.on_event(defines.events.on_gui_leave, function(event)
 	if not isOurs(event.element) then return end
-	trace("leave", event)
 	local s = state(event.player_index)
 	s.inside = false
 	s.leftAt = event.tick
@@ -557,7 +545,6 @@ end)
 script.on_event(defines.events.on_gui_click, function(event)
 	local element = event.element
 	if element == nil or not element.valid or element.get_mod() ~= script.mod_name then return end
-	trace("click", event)
 	local name = element.tags and element.tags.VariantHotkeys_hud_item
 	if name == nil or HudSketch.onPick == nil then return end
 	local player = game.get_player(event.player_index)
