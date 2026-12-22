@@ -332,11 +332,22 @@ end
 -- The game draws mod GUIs over the quickbar, so the player drags the panel until the guide's half-slots cover the top halves of their quickbar's top
 -- row. The T's centre row is then above the bar, separated from it by the window's bottom edge.
 
+-- DIAGNOSTIC: the T shifts down and right by a pixel or two when the chrome appears, so one of the three pieces that change style must be pushing its
+-- contents inward. Each time the chrome appears we style a different subset, and say which in the title, to find out which piece it is.
+local TESTS = {
+	{ label = "window, inset and cells all styled", window = true, inset = true, halves = true },
+	{ label = "ONLY the window styled", window = true },
+	{ label = "ONLY the inset styled", inset = true },
+	{ label = "ONLY the cell backgrounds styled", halves = true },
+}
+
 ---@param showGuide boolean? Whether the alignment guide should show (only ever in panel mode): true while the mouse is on the title bar.
-local function applyMode(frame, panel, showGuide)
+---@param testIndex integer? Which of TESTS to apply in panel mode.
+local function applyMode(frame, panel, showGuide, testIndex)
+	local test = TESTS[testIndex or 1] or TESTS[1]
 	local body = frame.body
 	local window = body.window
-	window.style = panel and QUICKBAR.window_style or QUICKBAR.hidden_style
+	window.style = (panel and test.window) and QUICKBAR.window_style or QUICKBAR.hidden_style
 	-- Set the padding explicitly in BOTH modes, to the visible style's own values. Leaving the visible style's padding implicit made the T shift by a
 	-- pixel or two between modes; setting it explicitly in both did not (found by testing).
 	local padding = frame.tags.padding
@@ -349,7 +360,7 @@ local function applyMode(frame, panel, showGuide)
 	-- single space (same font, so same height) and the drag handle is a blank widget of the same size. Hiding them instead let the row change height,
 	-- which is the suspected cause of the T shifting a pixel or two between modes.
 	local header = content.header
-	header.title.caption = panel and QUICKBAR.title or " "
+	header.title.caption = panel and ("Test " .. (testIndex or 1) .. " of " .. #TESTS .. ": " .. test.label) or " "
 	header.drag.style = panel and "draggable_space_header" or "empty_widget"
 	header.drag.style.horizontally_stretchable = true
 	header.drag.style.height = 24
@@ -358,10 +369,10 @@ local function applyMode(frame, panel, showGuide)
 	header.title.ignored_by_interaction = not panel
 	header.drag.ignored_by_interaction = not panel
 	local inset = content.inset
-	inset.style = panel and QUICKBAR.inset_style or QUICKBAR.hidden_style
+	inset.style = (panel and test.inset) and QUICKBAR.inset_style or QUICKBAR.hidden_style
 	inset.style.padding = 0
 	for _, half in pairs(inset.halves.children) do
-		half.style = panel and QUICKBAR.half_style or QUICKBAR.hidden_style
+		half.style = (panel and test.halves) and QUICKBAR.half_style or QUICKBAR.hidden_style
 		half.style.padding = 0
 		for _, child in pairs(half.grid.children) do
 			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
@@ -532,7 +543,7 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	end
 	-- Tiers below are not shown: the frame has to end at the alignment guide, which sits on the quickbar.
 
-	applyMode(frame, panel, s.overHandle)
+	applyMode(frame, panel, s.overHandle, s.testIndex)
 end
 
 ------------------------------------------------------------------------
@@ -668,7 +679,9 @@ script.on_nth_tick(5, function(event)
 					s.expires = tick + (s.ttl or 90)
 					if s.mode ~= "panel" and tick - (s.insideSince or tick) >= QUICKBAR.panel_delay then
 						s.mode = "panel"
-						applyMode(frame, true)
+						-- DIAGNOSTIC: move on to the next test each time the chrome appears.
+						s.testIndex = ((s.testIndex or 0) % #TESTS) + 1
+						applyMode(frame, true, s.overHandle, s.testIndex)
 					end
 				elseif s.insideSince ~= nil and tick - (s.leftAt or tick) > QUICKBAR.leave_grace then
 					-- It has properly left: start the countdown from when it left.
