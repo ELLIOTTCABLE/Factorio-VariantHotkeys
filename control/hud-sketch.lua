@@ -65,9 +65,10 @@ local QUICKBAR = {
 }
 
 local FRAME_NAME = "VariantHotkeys-hud-sketch"
--- Columns left of the quickbar's first slot: one for a neighbour spilling leftwards, then the imaginary "slot -1" used for items that aren't on the bar.
--- Neighbours that would fall outside the grid, on either side, are simply not shown.
-local LEFT_COLUMNS = 2
+-- Extra columns either side of the quickbar's own. On the left: room for neighbours spilling leftwards, then the imaginary "slot -1" used for items
+-- that aren't on the bar. On the right: room for neighbours spilling rightwards.
+local SPILL_COLUMNS = math.max(STEPS.LEFT, STEPS.RIGHT)
+local LEFT_COLUMNS = SPILL_COLUMNS + 1
 
 ------------------------------------------------------------------------
 -- Helpers.
@@ -297,12 +298,11 @@ local function familyOf(tables, itemName, wholeFamily)
 	return family
 end
 
--- Returns (visibleRowCount, slotIndexOrNil, why): the leftmost slot holding any item of the family, so the HUD stays put while moving within a family.
--- `why` is a short description of what was matched, for the diagnostic in the title bar.
+-- Returns (visibleRowCount, slotIndexOrNil): the leftmost slot holding any item of the family, so the HUD stays put while moving within a family.
 local function findInQuickbar(player, family)
 	local width = player.quick_bar_width or 10
 	local rows = 0
-	local foundSlot, why
+	local foundSlot
 	for row = 1, QUICKBAR.max_rows do
 		local page = player.get_active_quick_bar_page(row)
 		if page == nil then break end
@@ -312,12 +312,11 @@ local function findInQuickbar(player, family)
 			local slotName = slotItemName(player.get_quick_bar_slot(page, slot))
 			if slotName ~= nil and family[slotName] then
 				foundSlot = slot
-				why = slotName .. " in slot " .. slot .. ", row " .. row .. " (page " .. page .. ")"
 				break
 			end
 		end
 	end
-	return math.max(rows, 1), foundSlot, why or "nothing on the quickbar"
+	return math.max(rows, 1), foundSlot
 end
 
 -- The frame's layout is the same in both modes, so the T never moves when the chrome appears. The outer frame is always invisible, with no padding:
@@ -346,11 +345,18 @@ local function applyMode(frame, panel, showGuide)
 	window.style.bottom_padding = padding.bottom
 	window.style.left_padding = padding.left
 	local content = window.content
-	content.header.title.visible = panel
-	content.header.drag.visible = panel
+	-- The title row's contents stay in the layout in both modes, so the row is exactly as tall either way: while only the T shows, the title is a
+	-- single space (same font, so same height) and the drag handle is a blank widget of the same size. Hiding them instead let the row change height,
+	-- which is the suspected cause of the T shifting a pixel or two between modes.
+	local header = content.header
+	header.title.caption = panel and QUICKBAR.title or " "
+	header.drag.style = panel and "draggable_space_header" or "empty_widget"
+	header.drag.style.horizontally_stretchable = true
+	header.drag.style.height = 24
 	-- While only the T shows, the empty parts let clicks through to the world. As a panel, it behaves as a panel.
 	-- Only leaf elements are made click-through: a click-through container makes everything inside it deaf to the mouse as well (found by testing).
-	content.header.ignored_by_interaction = not panel
+	header.title.ignored_by_interaction = not panel
+	header.drag.ignored_by_interaction = not panel
 	local inset = content.inset
 	inset.style = panel and QUICKBAR.inset_style or QUICKBAR.hidden_style
 	inset.style.padding = 0
@@ -436,17 +442,19 @@ local function createFrame(player, s, sectors)
 		grid.raise_hover_events = true
 	end
 
-	-- The guide: half-slots under the quickbar's own columns only (every sector but the first), with the same gap between them as the quickbar has.
+	-- The guide: half-slots under the quickbar's own columns only, with the same gap between its two halves as the quickbar has.
 	local guide = body.add{ type = "flow", name = "guide", direction = "horizontal" }
 	guide.style.horizontal_spacing = 0
 	guide.raise_hover_events = true
 	addSpacer(guide, "spacer", padding.left + sectors[1].columns * slot, QUICKBAR.guide_height, false)
 	for i = 2, #sectors do
-		addSpacer(guide, nil, QUICKBAR.bar_gap, QUICKBAR.guide_height, false)
-		for _ = 1, sectors[i].columns do
-			local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
-			g.style.height = QUICKBAR.guide_height
-			g.ignored_by_interaction = true
+		if sectors[i].quickbar then
+			addSpacer(guide, nil, QUICKBAR.bar_gap, QUICKBAR.guide_height, false)
+			for _ = 1, sectors[i].columns do
+				local g = guide.add{ type = "sprite-button", style = QUICKBAR.guide_style }
+				g.style.height = QUICKBAR.guide_height
+				g.ignored_by_interaction = true
+			end
 		end
 	end
 
@@ -471,16 +479,17 @@ end
 
 local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFamily)
 	local width = player.quick_bar_width or 10
-	local rows, foundSlot, why = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
-	-- The quickbar is drawn as two tables of slots with a small gap between them, so the grid is split the same way, with the extra columns as a third
-	-- sector to their left.
+	local rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
+	-- The quickbar is drawn as two tables of slots with a small gap between them, so the grid is split the same way, with the extra columns on each
+	-- side as sectors of their own.
 	local firstHalf = math.floor(width / 2)
 	local sectors = {
 		{ name = "extra", columns = LEFT_COLUMNS },
-		{ name = "first", columns = firstHalf },
-		{ name = "second", columns = width - firstHalf },
+		{ name = "first", columns = firstHalf, quickbar = true },
+		{ name = "second", columns = width - firstHalf, quickbar = true },
+		{ name = "spill", columns = SPILL_COLUMNS },
 	}
-	local columns = LEFT_COLUMNS + width
+	local columns = LEFT_COLUMNS + width + SPILL_COLUMNS
 	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
 	local slot = QUICKBAR.slot_size
 	-- The "always show as a panel" setting is for testing the panel without relying on hover detection.
@@ -522,14 +531,6 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 		if name ~= nil then addItemCell(gridFor(c), name, d == 0) else addSpacer(gridFor(c), nil, slot, slot, panel) end
 	end
 	-- Tiers below are not shown: the frame has to end at the alignment guide, which sits on the quickbar.
-
-	-- DIAGNOSTIC, only with the "always show as a panel" setting: say in the title what the HUD anchored to and how.
-	local title = frame.body.window.content.header.title
-	if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then
-		title.caption = "Anchored to: " .. why .. (wholeFamily and "; whole family" or "; own row only")
-	else
-		title.caption = QUICKBAR.title
-	end
 
 	applyMode(frame, panel, s.overHandle)
 end
@@ -628,6 +629,13 @@ script.on_event(defines.events.on_gui_location_changed, function(event)
 	if element == nil or not element.valid or element.name ~= FRAME_NAME or element.get_mod() ~= script.mod_name then return end
 	storage.hud_sketch_location = storage.hud_sketch_location or {}
 	storage.hud_sketch_location[event.player_index] = { x = element.location.x, y = element.location.y }
+	-- Being dragged is clear evidence the player is still using the panel: keep it up, and keep the "missed the mouse leaving" safety net from firing.
+	local s = state(event.player_index)
+	if s.mode == "panel" then
+		s.inside = true
+		s.insideSince = s.insideSince or event.tick
+		s.lastHeard = event.tick
+	end
 end)
 
 script.on_event(defines.events.on_gui_click, function(event)
