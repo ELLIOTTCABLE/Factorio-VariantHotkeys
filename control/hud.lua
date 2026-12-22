@@ -41,7 +41,7 @@ local CURSOR = {
 local QUICKBAR = {
 	slot_size = 40, -- Width/height of one quickbar slot (style "slot_button" is size 40).
 	header_height = 28, -- Height reserved for the title row. Reserved even while it is hidden, so nothing shifts when it appears.
-	header_gap = 8, -- Space between the title row and the inset area.
+	header_gap = 9, -- Space between the title row and the inset area. Measured against a stock window in a screenshot, to match its spacing.
 	bar_gap = 4, -- The quickbar is two tables of slots side by side with this much space between them (core style "quick_bar_inner_panel", horizontal_spacing = 4).
 	guide_height = 20, -- Height of the alignment guide's half-slots.
 	panel_delay = 40, -- Ticks the mouse must stay over the T before the chrome appears.
