@@ -56,9 +56,13 @@ local QUICKBAR = {
 	centre_style = "yellow_slot_button",
 	guide_style = "slot_button",
 	title = "Variants HUD",
-	info_tooltip = "This shows the variants and tiers of the item in your cursor, above its slot in your quickbar.\n\n"
+	info_tooltip = "This shows the variants and tiers of the item in your cursor, above its slot in your quickbar. "
+		.. "It moves sideways to sit above whichever slot holds that kind of item.\n\n"
 		.. "To line it up with your quickbar: hover over this title bar, and a row of half-height slots appears below the window. "
-		.. "Drag the window until those cover the top half of your quickbar's top row.",
+		.. "Drag the window until those cover the top half of your quickbar's top row.\n\n"
+		.. "If you'd rather it stayed in one place, turn off \"Line the HUD up with quickbar slots\" in the mod's settings.",
+	info_tooltip_free = "This shows the variants and tiers of the item in your cursor. Drag it wherever you like.\n\n"
+		.. "It can also sit above your quickbar and follow the slot holding that kind of item: turn on \"Line the HUD up with quickbar slots\" in the mod's settings.",
 	-- Where the frame goes until the player has dragged it. GUESSES; mods can't ask where the quickbar is.
 	bottom_margin = 8, -- Gap between the bottom of the screen and the bottom quickbar row.
 	max_rows = 4, -- Screen rows probed with get_active_quick_bar_page.
@@ -358,7 +362,7 @@ local function applyMode(frame, panel, showGuide)
 			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
 		end
 	end
-	body.guide.visible = panel and showGuide == true
+	body.guide.visible = panel and showGuide == true and frame.tags.matched == true
 end
 
 local function addSpacer(parent, name, width, height, panel)
@@ -382,7 +386,9 @@ local function addItemCell(parent, name, isCentre)
 end
 
 -- sectors: the grid's sectors left to right, each { name, columns }: the extra columns, then the quickbar's first and second halves.
-local function createFrame(player, s, sectors)
+---@param matched boolean Whether this layout lines up with the quickbar (and so has an alignment guide).
+---@param layoutKey string Identifies this layout, so a frame made for a different one can be told apart and rebuilt.
+local function createFrame(player, sectors, matched, layoutKey)
 	local totalColumns = 0
 	for _, sector in ipairs(sectors) do totalColumns = totalColumns + sector.columns end
 	local slot = QUICKBAR.slot_size
@@ -413,7 +419,7 @@ local function createFrame(player, s, sectors)
 	title.drag_target = frame
 	title.raise_hover_events = true
 	-- The game's own blue "i" icon (the sprite named "info", as shown beside settings that have a description), with an ordinary tooltip.
-	local info = header.add{ type = "label", name = "info", caption = "[img=info]", tooltip = QUICKBAR.info_tooltip }
+	local info = header.add{ type = "label", name = "info", caption = "[img=info]", tooltip = matched and QUICKBAR.info_tooltip or QUICKBAR.info_tooltip_free }
 	info.raise_hover_events = true
 	local drag = header.add{ type = "empty-widget", name = "drag", style = "draggable_space_header" }
 	drag.style.horizontally_stretchable = true
@@ -457,19 +463,38 @@ local function createFrame(player, s, sectors)
 		end
 	end
 
-	frame.tags = { padding = padding, size = size }
-	s.columns = totalColumns
+	frame.tags = { padding = padding, size = size, matched = matched, layout = layoutKey }
 	return frame
 end
 
+-- The positions this player has dragged the frame to, one per kind of layout: { matched = {x, y}, free = {x, y} }.
+local function storedLocations(playerIndex)
+	storage.hud_sketch_location = storage.hud_sketch_location or {}
+	local stored = storage.hud_sketch_location[playerIndex]
+	-- Earlier versions of this sketch stored a single bare position; start again rather than misread it.
+	if stored == nil or stored.x ~= nil then
+		stored = {}
+		storage.hud_sketch_location[playerIndex] = stored
+	end
+	return stored
+end
+
 -- Where to put the frame until the player has dragged it somewhere: a guess that centres the quickbar's slots on screen.
-local function guessLocation(player, frame, rows, width)
+local function guessLocation(player, frame, rows, width, matched)
 	local scale = player.display_scale or 1
 	local res = player.display_resolution
 	local slot = QUICKBAR.slot_size * scale
 	local padding = frame.tags.padding
 	local firstSlotX = (res.width - width * slot - QUICKBAR.bar_gap * scale) / 2
 	local topRowY = res.height - QUICKBAR.bottom_margin * scale - rows * slot
+	if not matched then
+		-- Not tied to the quickbar: centred, a little above where two rows of quickbar would be.
+		local size = frame.tags.size
+		return {
+			x = math.floor((res.width - size.width * scale) / 2),
+			y = math.floor(res.height - (QUICKBAR.bottom_margin + size.height) * scale - 3 * slot),
+		}
+	end
 	return {
 		x = math.floor(firstSlotX - LEFT_COLUMNS * slot - (padding.left + QUICKBAR.bar_gap) * scale),
 		y = math.floor(topRowY - (STEPS.UP + 1) * slot - (padding.top + QUICKBAR.header_height + QUICKBAR.header_gap + padding.bottom) * scale),
@@ -478,32 +503,44 @@ end
 
 local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFamily)
 	local width = player.quick_bar_width or 10
-	local rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
-	-- The quickbar is drawn as two tables of slots with a small gap between them, so the grid is split the same way, with the extra columns on each
-	-- side as sectors of their own.
-	local firstHalf = math.floor(width / 2)
-	local sectors = {
-		{ name = "extra", columns = LEFT_COLUMNS },
-		{ name = "first", columns = firstHalf, quickbar = true },
-		{ name = "second", columns = width - firstHalf, quickbar = true },
-		{ name = "spill", columns = SPILL_COLUMNS },
-	}
-	local columns = LEFT_COLUMNS + width + SPILL_COLUMNS
-	local anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
+	local matched = player.mod_settings["VariantHotkeys-hud-sketch-match-quickbar"].value
+	local rows, sectors, columns, anchorColumn = 1, nil, nil, nil
+	if matched then
+		local foundSlot
+		rows, foundSlot = findInQuickbar(player, familyOf(tables or {}, centreName, wholeFamily))
+		-- The quickbar is drawn as two tables of slots with a small gap between them, so the grid is split the same way, with the extra columns on
+		-- each side as sectors of their own.
+		local firstHalf = math.floor(width / 2)
+		sectors = {
+			{ name = "extra", columns = LEFT_COLUMNS },
+			{ name = "first", columns = firstHalf, quickbar = true },
+			{ name = "second", columns = width - firstHalf, quickbar = true },
+			{ name = "spill", columns = SPILL_COLUMNS },
+		}
+		columns = LEFT_COLUMNS + width + SPILL_COLUMNS
+		anchorColumn = LEFT_COLUMNS + (foundSlot or 0) -- Not on the bar: the imaginary "slot -1", just left of the first slot.
+	else
+		-- Not matched to the quickbar: one small grid, just big enough for a single T, which never moves.
+		sectors = { { name = "free", columns = 2 * SPILL_COLUMNS + 1 } }
+		columns = 2 * SPILL_COLUMNS + 1
+		anchorColumn = SPILL_COLUMNS + 1
+	end
+	local layoutKey = (matched and "matched" or "free") .. columns
 	local slot = QUICKBAR.slot_size
 	-- The "always show as a panel" setting is for testing the panel without relying on hover detection.
 	if player.mod_settings["VariantHotkeys-hud-sketch-force-panel"].value then s.mode = "panel" end
 	local panel = s.mode == "panel"
 
 	local frame = getFrame(player)
-	if frame ~= nil and s.columns ~= columns then
+	if frame ~= nil and frame.tags.layout ~= layoutKey then
 		frame.destroy()
 		frame = nil
 	end
 	if frame == nil then
-		frame = createFrame(player, s, sectors)
-		storage.hud_sketch_location = storage.hud_sketch_location or {}
-		frame.location = storage.hud_sketch_location[player.index] or guessLocation(player, frame, rows, width)
+		frame = createFrame(player, sectors, matched, layoutKey)
+		-- Each kind of layout remembers its own position, since they are different sizes and the player puts them in different places.
+		local saved = storedLocations(player.index)[matched and "matched" or "free"]
+		frame.location = saved or guessLocation(player, frame, rows, width, matched)
 	end
 
 	local left, right, up = neighbours.LEFT, neighbours.RIGHT, neighbours.UP
@@ -638,7 +675,7 @@ local function setOverHandle(event, over)
 		s.overHandle = true
 		s.guideHideAt = nil
 		local frame = getFrame(game.get_player(event.player_index))
-		if frame ~= nil then frame.body.guide.visible = s.mode == "panel" end
+		if frame ~= nil then frame.body.guide.visible = s.mode == "panel" and frame.tags.matched == true end
 	else
 		-- Keep overHandle set until the linger runs out; the tick handler hides the guide then.
 		s.guideHideAt = event.tick + QUICKBAR.guide_linger
@@ -664,8 +701,8 @@ end)
 script.on_event(defines.events.on_gui_location_changed, function(event)
 	local element = event.element
 	if element == nil or not element.valid or element.name ~= FRAME_NAME or element.get_mod() ~= script.mod_name then return end
-	storage.hud_sketch_location = storage.hud_sketch_location or {}
-	storage.hud_sketch_location[event.player_index] = { x = element.location.x, y = element.location.y }
+	local kind = element.tags.matched and "matched" or "free"
+	storedLocations(event.player_index)[kind] = { x = element.location.x, y = element.location.y }
 end)
 
 script.on_event(defines.events.on_gui_click, function(event)

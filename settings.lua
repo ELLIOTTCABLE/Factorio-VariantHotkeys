@@ -61,6 +61,13 @@ data:extend{
         maximum_value = 600,
     },
     {
+        order = "z-ab",
+        name = "VariantHotkeys-hud-sketch-match-quickbar",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
+    },
+    {
         order = "z-c",
         name = "VariantHotkeys-hud-sketch-force-panel",
         type = "bool-setting",
