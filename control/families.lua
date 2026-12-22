@@ -53,7 +53,8 @@
 -- These are applied in order of prototype name, after the built-in families are resolved and before links are made.
 -- Its data may hold `replace` (done first) and `add`:
 -- - `replace = { [familyId] = { variants = {...}, links = {...} } }` replaces the family with that id, keeping its
---   place in the order. If there is no family with that id, the new one is added at the end.
+--   place in the order. If there is no family with that id, the new one is added at the end. A replacement that
+--   has no items or links in this game is ignored.
 -- - `add = { { beside = "<item>", variant = <variant> }, ... }` adds a variant at the right end of the last family
 --   that has that item, lined up so the new variant's anchor is level with that item.
 -- Anything malformed is logged and skipped. Some examples, in data-final-fixes or earlier:
@@ -338,7 +339,14 @@ local function applyContribution(families, data, source)
 		table.sort(ids)
 		for _, id in ipairs(ids) do
 			local family = prepareFamily(id, data.replace[id], source)
-			if family then
+			-- A replacement with nothing left in it (e.g. every item filter rejected) would only wipe out the family it replaces.
+			local hasItems = family ~= nil and #family.links > 0
+			for _, variant in ipairs(family and family.variants or {}) do
+				hasItems = hasItems or variant.lo ~= nil
+			end
+			if family and not hasItems then
+				log("VariantHotkeys: ignoring family " .. id .. " from " .. source .. ": it has no items or links in this game.")
+			elseif family then
 				local index = #families + 1
 				for i, existing in ipairs(families) do
 					if existing.id == id then index = i end
