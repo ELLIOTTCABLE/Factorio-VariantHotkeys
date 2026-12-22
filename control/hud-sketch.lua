@@ -52,7 +52,7 @@ local QUICKBAR = {
 	-- which all switch to the hidden style while only the T shows.
 	hidden_style = "invisible_frame",
 	window_style = "frame", -- The window itself, left exactly as the game defines it.
-	window_padding = { top = 4, right = 8, bottom = 8, left = 8 }, -- That style's padding, copied from core/prototypes/style.lua ("frame"). Used when the game won't tell us.
+	window_padding = { top = 4, right = 8, bottom = 8, left = 8 }, -- That style's padding, copied from core/prototypes/style.lua ("frame"). The game won't report it at runtime.
 	inset_style = "deep_frame_in_shallow_frame", -- The dark inset area inside the window.
 	half_style = "shortcut_bar_inner_panel", -- Each half of the grid: a faint square for every empty cell, as in the game's own shortcut bar.
 	cell_style = "slot_button",
@@ -128,7 +128,7 @@ local function getFrame(player)
 	local frame = player.gui.screen[FRAME_NAME]
 	if frame == nil or not frame.valid then return nil end
 	-- A frame saved by an earlier version of this sketch has a different layout inside; throw it away rather than trip over it.
-	if frame.body == nil or frame.body.window == nil or frame.body.guide == nil or frame.tags.padding == nil then
+	if frame.body == nil or frame.body.chrome == nil or frame.body.stage == nil or frame.body.guide == nil or frame.tags.size == nil then
 		frame.destroy()
 		return nil
 	end
@@ -320,59 +320,46 @@ local function findInQuickbar(player, family)
 end
 
 -- The frame's layout is the same in both modes, so the T never moves when the chrome appears. The outer frame is always invisible, with no padding:
---   window     an ordinary window. Shown with the game's stock style and its own padding; while only the T shows it is invisible, with that same
---              padding copied onto it, so its contents stay exactly where they were.
---     header   fixed height; the title and drag handle, hidden while only the T shows.
---     inset    the dark inset area, holding the grid as three sectors side by side, with the same gap between them as between the quickbar's two halves.
+--   chrome     a backdrop: an ordinary window with the game's stock style, of a fixed size, invisible while only the T shows.
+--     header   the title and drag handle.
+--   stage      always invisible. Drawn over the backdrop (see createFrame), so the grid appears inside the window without being inside it.
+--              The T used to sit inside the window itself, but the stock window style pushes its contents a pixel or two inward, beyond its
+--              padding, which made the T jump whenever the chrome appeared (found by testing).
+--     inset    the dark inset area, holding the grid as sectors side by side, with the same gap between them as between the quickbar's two halves.
 --       extra  LEFT_COLUMNS columns to the left of the quickbar
 --       first  the first half of the quickbar's slots
 --       second the second half of the quickbar's slots
+--       spill  SPILL_COLUMNS columns to the right of the quickbar
 --              Each sector has STEPS.UP rows of tiers above, then the row holding the held item and its variants.
 --   guide      a row of half-height slots under the quickbar's columns, only visible in panel mode while the mouse is on the title bar. Nothing comes below it.
 -- The game draws mod GUIs over the quickbar, so the player drags the panel until the guide's half-slots cover the top halves of their quickbar's top
 -- row. The T's centre row is then above the bar, separated from it by the window's bottom edge.
 
--- DIAGNOSTIC: the T shifts down and right by a pixel or two when the chrome appears, so one of the three pieces that change style must be pushing its
--- contents inward. Each time the chrome appears we style a different subset, and say which in the title, to find out which piece it is.
-local TESTS = {
-	{ label = "window, inset and cells all styled", window = true, inset = true, halves = true },
-	{ label = "ONLY the window styled", window = true },
-	{ label = "ONLY the inset styled", inset = true },
-	{ label = "ONLY the cell backgrounds styled", halves = true },
-}
-
 ---@param showGuide boolean? Whether the alignment guide should show (only ever in panel mode): true while the mouse is on the title bar.
----@param testIndex integer? Which of TESTS to apply in panel mode.
-local function applyMode(frame, panel, showGuide, testIndex)
-	local test = TESTS[testIndex or 1] or TESTS[1]
+local function applyMode(frame, panel, showGuide)
 	local body = frame.body
-	local window = body.window
-	window.style = (panel and test.window) and QUICKBAR.window_style or QUICKBAR.hidden_style
-	-- Set the padding explicitly in BOTH modes, to the visible style's own values. Leaving the visible style's padding implicit made the T shift by a
-	-- pixel or two between modes; setting it explicitly in both did not (found by testing).
+	-- The window backdrop. Its size is fixed, so whatever its style does to its own contents (only the title row) cannot move anything else.
+	local chrome = body.chrome
+	local size = frame.tags.size
 	local padding = frame.tags.padding
-	window.style.top_padding = padding.top
-	window.style.right_padding = padding.right
-	window.style.bottom_padding = padding.bottom
-	window.style.left_padding = padding.left
-	local content = window.content
-	-- The title row's contents stay in the layout in both modes, so the row is exactly as tall either way: while only the T shows, the title is a
-	-- single space (same font, so same height) and the drag handle is a blank widget of the same size. Hiding them instead let the row change height,
-	-- which is the suspected cause of the T shifting a pixel or two between modes.
-	local header = content.header
-	header.title.caption = panel and ("Test " .. (testIndex or 1) .. " of " .. #TESTS .. ": " .. test.label) or " "
-	header.drag.style = panel and "draggable_space_header" or "empty_widget"
-	header.drag.style.horizontally_stretchable = true
-	header.drag.style.height = 24
+	chrome.style = panel and QUICKBAR.window_style or QUICKBAR.hidden_style
+	chrome.style.width = size.width
+	chrome.style.height = size.height
+	chrome.style.top_padding = padding.top
+	chrome.style.right_padding = padding.right
+	chrome.style.bottom_padding = padding.bottom
+	chrome.style.left_padding = padding.left
+	chrome.header.visible = panel
 	-- While only the T shows, the empty parts let clicks through to the world. As a panel, it behaves as a panel.
-	-- Only leaf elements are made click-through: a click-through container makes everything inside it deaf to the mouse as well (found by testing).
-	header.title.ignored_by_interaction = not panel
-	header.drag.ignored_by_interaction = not panel
-	local inset = content.inset
-	inset.style = (panel and test.inset) and QUICKBAR.inset_style or QUICKBAR.hidden_style
+	-- A click-through container makes everything inside it deaf to the mouse as well (found by testing); that is fine for the backdrop, whose
+	-- contents are hidden then anyway, but the containers around the T must never be click-through, only its empty cells.
+	chrome.ignored_by_interaction = not panel
+	-- The inset and the cell backgrounds sit around the T, but restyling these two does not move it (found by testing).
+	local inset = body.stage.inset
+	inset.style = panel and QUICKBAR.inset_style or QUICKBAR.hidden_style
 	inset.style.padding = 0
 	for _, half in pairs(inset.halves.children) do
-		half.style = (panel and test.halves) and QUICKBAR.half_style or QUICKBAR.hidden_style
+		half.style = panel and QUICKBAR.half_style or QUICKBAR.hidden_style
 		half.style.padding = 0
 		for _, child in pairs(half.grid.children) do
 			if child.type == "empty-widget" then child.ignored_by_interaction = not panel end
@@ -412,24 +399,21 @@ local function createFrame(player, s, sectors)
 	body.style.vertical_spacing = 0
 	body.raise_hover_events = true
 
-	-- The window is made with its visible style first, so we can ask the game what padding it gives it. In practice the game answers nil for a padding
-	-- that hasn't been set on the element itself (found by testing), so fall back to the values in the game's definition of that style.
-	local window = body.add{ type = "frame", name = "window", direction = "vertical", style = QUICKBAR.window_style }
-	window.raise_hover_events = true
-	local fallback = QUICKBAR.window_padding
-	local padding = {
-		top = window.style.top_padding or fallback.top,
-		right = window.style.right_padding or fallback.right,
-		bottom = window.style.bottom_padding or fallback.bottom,
-		left = window.style.left_padding or fallback.left,
+	-- The window's padding and overall size, worked out from the game's definition of its style. Both the backdrop and the stage are laid out from these.
+	local padding = QUICKBAR.window_padding
+	local gridWidth = totalColumns * slot + (#sectors - 1) * QUICKBAR.bar_gap
+	local gridHeight = (STEPS.UP + 1) * slot
+	local size = {
+		width = padding.left + gridWidth + padding.right,
+		height = padding.top + QUICKBAR.header_height + QUICKBAR.header_gap + gridHeight + padding.bottom,
 	}
-	local content = window.add{ type = "flow", name = "content", direction = "vertical" }
-	content.style.vertical_spacing = QUICKBAR.header_gap
-	content.raise_hover_events = true
 
-	local header = content.add{ type = "flow", name = "header", direction = "horizontal" }
+	-- The backdrop: an ordinary window of exactly that size, holding only the title row.
+	local chrome = body.add{ type = "frame", name = "chrome", direction = "vertical", style = QUICKBAR.hidden_style }
+	chrome.raise_hover_events = true
+	local header = chrome.add{ type = "flow", name = "header", direction = "horizontal" }
 	header.style.height = QUICKBAR.header_height
-	header.style.width = totalColumns * slot + (#sectors - 1) * QUICKBAR.bar_gap
+	header.style.width = gridWidth
 	header.style.vertical_align = "center"
 	header.raise_hover_events = true
 	local title = header.add{ type = "label", name = "title", caption = QUICKBAR.title, style = "frame_title" }
@@ -441,7 +425,15 @@ local function createFrame(player, s, sectors)
 	drag.drag_target = frame
 	drag.raise_hover_events = true
 
-	local inset = content.add{ type = "frame", name = "inset", direction = "horizontal", style = QUICKBAR.hidden_style }
+	-- The stage: an always-invisible frame holding the grid, pulled up over the backdrop with a negative top margin so the grid sits where the
+	-- window's content area is. It comes after the backdrop, so it draws on top of it. Its margins are the same whether or not the chrome shows.
+	local stage = body.add{ type = "frame", name = "stage", direction = "vertical", style = QUICKBAR.hidden_style }
+	stage.style.top_margin = -(gridHeight + padding.bottom)
+	stage.style.left_margin = padding.left
+	stage.style.bottom_margin = padding.bottom
+	stage.raise_hover_events = true
+
+	local inset = stage.add{ type = "frame", name = "inset", direction = "horizontal", style = QUICKBAR.hidden_style }
 	inset.raise_hover_events = true
 	local halves = inset.add{ type = "flow", name = "halves", direction = "horizontal" }
 	halves.style.horizontal_spacing = QUICKBAR.bar_gap
@@ -469,7 +461,7 @@ local function createFrame(player, s, sectors)
 		end
 	end
 
-	frame.tags = { padding = padding }
+	frame.tags = { padding = padding, size = size }
 	s.columns = totalColumns
 	return frame
 end
@@ -519,7 +511,7 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	end
 
 	local left, right, up = neighbours.LEFT, neighbours.RIGHT, neighbours.UP
-	local halves = frame.body.window.content.inset.halves
+	local halves = frame.body.stage.inset.halves
 	-- Which sector's table each column belongs to. Each table fills row by row, so adding a whole row's cells in column order puts each in the right one.
 	local gridOfColumn = {}
 	for _, sector in ipairs(sectors) do
@@ -543,7 +535,7 @@ local function drawQuickbar(player, s, centreName, neighbours, tables, wholeFami
 	end
 	-- Tiers below are not shown: the frame has to end at the alignment guide, which sits on the quickbar.
 
-	applyMode(frame, panel, s.overHandle, s.testIndex)
+	applyMode(frame, panel, s.overHandle)
 end
 
 ------------------------------------------------------------------------
@@ -679,9 +671,7 @@ script.on_nth_tick(5, function(event)
 					s.expires = tick + (s.ttl or 90)
 					if s.mode ~= "panel" and tick - (s.insideSince or tick) >= QUICKBAR.panel_delay then
 						s.mode = "panel"
-						-- DIAGNOSTIC: move on to the next test each time the chrome appears.
-						s.testIndex = ((s.testIndex or 0) % #TESTS) + 1
-						applyMode(frame, true, s.overHandle, s.testIndex)
+						applyMode(frame, true, s.overHandle)
 					end
 				elseif s.insideSince ~= nil and tick - (s.leftAt or tick) > QUICKBAR.leave_grace then
 					-- It has properly left: start the countdown from when it left.
