@@ -94,20 +94,20 @@ local function tryChangeFrom(player, transitionDict, startItem)
 end
 
 ---@param player LuaPlayer
----@param transitionDict { string: string }
-local function tryChangeItem(player, transitionDict)
-	-- Given player and transition dict for currently-held item/ghost, try to change held item/ghost.
+---@param transitionsFor fun(startItemName: string): { string: string }
+local function tryChangeItem(player, transitionsFor)
+	-- Given player and a function giving the transition dict to use when starting from a given item, try to change held item/ghost.
 	local held = getPlayerHeldItem(player)
 	if held ~= nil and held.name ~= nil then
 		--game.print("held item: " .. serpent.line(held))
-		tryChangeFrom(player, transitionDict, held)
+		tryChangeFrom(player, transitionsFor(held.name), held)
 	elseif player.selected ~= nil then
 		-- If nothing held, look at selected entity, if any.
 		--player.print("selected entity: " .. serpent.line(player.selected))
 		local item = entityProtToItem(player.selected, player.selected.prototype)
 		-- TODO maybe handle non-ghost tiles. Would need to check what's under cursor, not player.selected.
 		if item ~= nil then
-			tryChangeFrom(player, transitionDict, item)
+			tryChangeFrom(player, transitionsFor(item.name), item)
 		end
 	else
 		--player.print("nothing held")
@@ -138,7 +138,25 @@ local function handleEvent(event, transitionKey)
 		log("Error: unknown player mode: " .. playerMode)
 		return
 	end
-	tryChangeItem(player, transitionDict[transitionKey])
+	if playerMode ~= "handmade"
+		and player.hide_locked_prototypes_in_factoriopedia
+		and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value then
+		-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
+		-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
+		local force = player.force
+		tryChangeItem(player, function(startItemName)
+			local unlocked = FactoriopediaModes.build(function(item)
+				return item.name == startItemName or force.is_visible{type = "item", name = item.name}
+			end)
+			if playerMode == "factoriopedia-looping" then
+				return unlocked.LOOPING[transitionKey]
+			else
+				return unlocked.NON_LOOPING[transitionKey]
+			end
+		end)
+	else
+		tryChangeItem(player, function() return transitionDict[transitionKey] end)
+	end
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch

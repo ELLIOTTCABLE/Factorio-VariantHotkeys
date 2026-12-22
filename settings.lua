@@ -8,6 +8,13 @@ data:extend{
         default_value = "factoriopedia-looping",
     },
     {
+        order = "ab",
+        name = "VariantHotkeys-respect-hide-unresearched",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
+    },
+    {
         order = "b",
         name = "VariantHotkeys-switch-message",
         type = "bool-setting",
