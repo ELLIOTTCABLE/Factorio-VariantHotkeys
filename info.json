@@ -3,9 +3,9 @@
 	"version": "1.5.0",
 	"title": "Variant Hotkeys",
 	"author": "StephenB",
-	"factorio_version": "2.0",
+	"factorio_version": "2.1",
 	"dependencies": [
-		"base >= 2.0"
+		"base >= 2.1"
 	],
 	"description": "Adds shortcut keys to change held item to a variant, following Factoriopedia's layout"
 }
