@@ -144,10 +144,7 @@ for _, groupEntry in pairs(groups) do
 end
 
 -- Handle wrapping in Factoriopedia - split subgroups depending on layout constants.
--- local maxSubgroupLen = data.raw["utility-constants"].default.select_slot_row_count -- This works but it's data-stage, and it's not exposed to runtime Lua.
--- So instead I'll move it in via mod-data prototype. But that's in experimental, so for now I'll smuggle it in somewhere.
--- TODO update this to use mod-data prototype once it's out of experimental.
-local maxSubgroupLen = prototypes.item["green-wire"].weight
+local maxSubgroupLen = prototypes.utility_constants.select_slot_row_count
 for _, groupEntry in pairs(groups) do
 	local newSubgroups = {}
 	for _, subgroupEntry in pairs(groupEntry.subgroups) do
