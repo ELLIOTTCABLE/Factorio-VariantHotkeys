@@ -2,6 +2,7 @@ local HandmadeMode = require("control/handmade-arrangement") ---@as TransitionTa
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
 local FactoriopediaLoopingMode = FactoriopediaModes.LOOPING ---@as TransitionTable
 local FactoriopediaNonLoopingMode = FactoriopediaModes.NON_LOOPING ---@as TransitionTable
+local HudSketch = require("control/hud-sketch")
 
 ------------------------------------------------------------------------
 -- Functions to change held item/ghost.
@@ -153,6 +154,7 @@ local function handleEvent(event, transitionKey)
 	else
 		tryChangeItem(player, function() return transitionDict[transitionKey] end)
 	end
+	HudSketch.show(player, transitionDict)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch
