@@ -1,11 +1,16 @@
 {
-	"name": "VariantHotkeys",
-	"version": "1.5.0",
-	"title": "Variant Hotkeys",
-	"author": "StephenB",
+	"name": "VariantHotkeys-ec",
+	"version": "1.6.0",
+	"title": "Variant Hotkeys - ELLIOTTCABLE's Fork for 2.1",
+	"author": "StephenB, ELLIOTTCABLE",
+	"homepage": "https://github.com/ELLIOTTCABLE/Factorio-VariantHotkeys",
 	"factorio_version": "2.1",
 	"dependencies": [
-		"base >= 2.1"
+		"base >= 2.1.18",
+		"! VariantHotkeys"
 	],
-	"description": "Adds shortcut keys to change held item to a variant, following Factoriopedia's layout"
+	"migrates_from": [
+		"VariantHotkeys"
+	],
+	"description": "Fork of StephenB's Variant Hotkeys, updated for Factorio 2.1. Adds shortcut keys to change held item to a variant, following Factoriopedia's layout. Uses the same settings and keybindings as the original, so you can switch between the two without reconfiguring."
 }

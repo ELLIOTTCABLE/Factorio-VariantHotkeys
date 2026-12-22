@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.6.0
+Date: 2026-12-21
+  Features:
+    - Updated for Factorio 2.1.
+    - Added setting to skip unresearched items when Factoriopedia is set to hide them. Enabled by default.
+    - Added settings to keep the quality of the held item, and to match the quality of the hovered entity. Both disabled by default.
+  Changes:
+    - Switching to a different quality of item is now off by default, including for held items, which previously always kept their quality. Enable the new settings for the old behavior.
+    - Switching items now goes through the game's pipette, so clearing the cursor returns the items to the slot they came from.
+    - No longer changes the weight of green wire.
+    - Forked as "VariantHotkeys-ec". Settings and keybindings are shared with the original mod.
+---------------------------------------------------------------------------------------------------
 Version: 1.5.0
 Date: 2025-07-06
   Features:
