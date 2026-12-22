@@ -15,16 +15,22 @@ local HudSketch = {}
 -- How many neighbours to show in each direction.
 local STEPS = { LEFT = 3, RIGHT = 3, UP = 3, DOWN = 2 }
 
--- Sketch A (cursor). All distances in tiles.
+-- Sketch A (cursor). Distances are in "units": for buildings one unit is one tile; for other items one unit is the on-screen size of the held item's icon.
 local CURSOR = {
-	first_offset = 1.3, -- Distance from the cursor to the nearest neighbour's centre.
+	first_offset = 1.3, -- Distance from the centre to the nearest neighbour's centre.
 	step = 1.1, -- Distance between successive neighbours.
-	icon_size = 1.0, -- Width/height of the nearest icon, in tiles (uses sprite_width/sprite_height, so no need to know icon pixel size).
+	icon_size = 1.0, -- Width/height of the nearest icon.
 	scale = { 1.0, 0.8, 0.65 }, -- Size multiplier per step (1 = nearest).
-	alpha = { 0.9, 0.6, 0.4 }, -- Opacity per step.
-	counter_rotate = true, -- Snapped mode only: the game rotates "build-cursor" offsets by the held entity's direction; undo that so left stays left. Set false if the cross comes out rotated the wrong way.
-	far_north = 100000, -- "build-oriented" mode: how far north (tiles) the fixed point the sprites face is. Large, so moving the mouse sideways doesn't visibly tilt them.
+	alpha = { 0.9, 0.6, 0.4 }, -- Icon opacity per step.
+	background_sprite = "utility/entity_info_dark_background", -- The dark square the game draws behind alt-mode icons.
+	background_size = 1.15, -- Background size relative to its icon.
+	background_alpha = { 0.45, 0.3, 0.15 }, -- Background opacity per step; fades out towards the ends.
+	far_north = 100000, -- For buildings: how far north (tiles) the fixed point the sprites face is. This is what stops the cross turning when the building is rotated.
 	render_layer = "cursor", -- RenderLayer 226, the highest named layer. Try "arrow" (190, the default) if this misbehaves.
+	-- For items that aren't placed in the world, the game draws the held icon beside the mouse pointer, and mods can't ask where. These are GUESSES, in pixels at display scale 1.
+	item_icon_px = 32, -- Size of the held item's icon.
+	item_centre_px = { 18, 18 }, -- From the pointer tip to the centre of the held icon (right, down).
+	pixels_per_tile = 32, -- At zoom 1.
 }
 
 -- Sketch B (quickbar). All pixel values are at display scale 1 and get multiplied by player.display_scale.
@@ -114,80 +120,54 @@ end
 
 local DIRECTION_VECTORS = { LEFT = { -1, 0 }, RIGHT = { 1, 0 }, UP = { 0, -1 }, DOWN = { 0, 1 } }
 
--- Rotates an offset by minus the given defines.direction (16 steps per turn), to cancel the rotation the game applies to "build-cursor" offsets.
-local function unrotate(x, y, direction)
-	local theta = (direction or 0) / 16 * 2 * math.pi
-	local c, sn = math.cos(theta), math.sin(theta)
-	return x * c + y * sn, -x * sn + y * c
-end
-
--- Where the grid-snapped centre of a building of this item would be, given the raw cursor position. Our own guess at the game's snapping.
-local function manualSnap(proto, pos)
-	local w, h = 1, 1
-	local entity = proto.place_result
-	if entity ~= nil then w, h = entity.tile_width or 1, entity.tile_height or 1 end
-	local function snap(v, size)
-		if size % 2 == 1 then return math.floor(v) + 0.5 end -- Odd sizes centre on a tile.
-		return math.floor(v + 0.5) -- Even sizes centre on a tile corner.
-	end
-	return { x = snap(pos.x, w), y = snap(pos.y, h) }
-end
-
--- Snap experiments, chosen by the per-player setting VariantHotkeys-hud-sketch-snap-mode:
---   "raw"                   target = cursor (follows the mouse exactly)
---   "build-target"          target = build-cursor
---   "build-target-and-mode" target = build-cursor, render_mode = build-cursor (what the docs recommend)
---   "build-mode-only"       target = cursor, render_mode = build-cursor
---   "build-oriented"        target = build-cursor with no offset (so the game has nothing to rotate), render_mode = build-cursor; the offset is given as
---                           oriented_offset relative to a fixed point far to the north, so it should not turn when the held building is rotated
---   "manual-static"         target = a fixed map position we snap ourselves from the cursor position at keypress; does not follow the mouse
 local function drawCursor(player, s, neighbours, ttl, centreName, event)
 	local proto = prototypes.item[centreName]
-	local mode = player.mod_settings["VariantHotkeys-hud-sketch-snap-mode"].value
-	-- Things that aren't placed in the world have no ghost to line up with, so they always follow the mouse.
-	if proto == nil or (proto.place_result == nil and proto.place_as_tile_result == nil) then mode = "raw" end
-	local direction = event and event.cursor_direction
-	local centre = (mode == "manual-static" and event and event.cursor_position) and manualSnap(proto, event.cursor_position) or nil
-	if mode == "manual-static" and centre == nil then mode = "raw" end
+	-- Buildings and tiles: centre on the game's grid-snapped build position. Everything else: centre on the held icon beside the mouse pointer.
+	local buildable = proto ~= nil and (proto.place_result ~= nil or proto.place_as_tile_result ~= nil)
+		and event ~= nil and event.cursor_position ~= nil
+	local unit, centreX, centreY = 1, 0, 0
+	if not buildable then
+		local tilesPerPixel = (player.display_scale or 1) / (CURSOR.pixels_per_tile * (player.zoom or 1))
+		unit = CURSOR.item_icon_px * tilesPerPixel
+		centreX = CURSOR.item_centre_px[1] * tilesPerPixel
+		centreY = CURSOR.item_centre_px[2] * tilesPerPixel
+	end
+
+	local function draw(sprite, ox, oy, size, a)
+		local args = {
+			sprite = sprite,
+			surface = player.surface,
+			players = { player },
+			sprite_width = size,
+			sprite_height = size,
+			tint = { r = a, g = a, b = a, a = a }, -- Premultiplied alpha.
+			render_layer = CURSOR.render_layer,
+			time_to_live = ttl,
+		}
+		if buildable then
+			-- The game rotates a build-cursor target's offset with the held building. So give no offset there, and offset the sprite relative to the way it "faces" instead, facing a fixed point far to the north.
+			args.target = { type = "build-cursor" }
+			args.render_mode = "build-cursor"
+			args.orientation_target = { event.cursor_position.x, event.cursor_position.y - CURSOR.far_north }
+			args.oriented_offset = { ox, oy }
+		else
+			args.target = { type = "cursor", offset = { ox, oy } }
+		end
+		local obj = rendering.draw_sprite(args)
+		if obj then s.renders[#s.renders + 1] = obj end
+	end
+
+	local hasBackground = helpers.is_valid_sprite_path(CURSOR.background_sprite)
 	for key, names in pairs(neighbours) do
 		local v = DIRECTION_VECTORS[key]
 		for i, name in ipairs(names) do
-			local dist = CURSOR.first_offset + (i - 1) * CURSOR.step
-			local size = CURSOR.icon_size * (CURSOR.scale[i] or CURSOR.scale[#CURSOR.scale])
-			local a = CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha]
-			local ox, oy = v[1] * dist, v[2] * dist
-			local target, renderMode
-			local orientationTarget, orientedOffset
-			if mode == "build-oriented" and event and event.cursor_position then
-				target = { type = "build-cursor" }
-				renderMode = "build-cursor"
-				orientationTarget = { event.cursor_position.x, event.cursor_position.y - CURSOR.far_north }
-				orientedOffset = { ox, oy }
-			elseif mode == "manual-static" then
-				target = { centre.x + ox, centre.y + oy }
-			elseif mode == "build-target" or mode == "build-target-and-mode" then
-				if CURSOR.counter_rotate then ox, oy = unrotate(ox, oy, direction) end
-				target = { type = "build-cursor", offset = { ox, oy } }
-				if mode == "build-target-and-mode" then renderMode = "build-cursor" end
-			else
-				target = { type = "cursor", offset = { ox, oy } }
-				if mode == "build-mode-only" then renderMode = "build-cursor" end
+			local dist = (CURSOR.first_offset + (i - 1) * CURSOR.step) * unit
+			local size = CURSOR.icon_size * (CURSOR.scale[i] or CURSOR.scale[#CURSOR.scale]) * unit
+			local ox, oy = centreX + v[1] * dist, centreY + v[2] * dist
+			if hasBackground then
+				draw(CURSOR.background_sprite, ox, oy, size * CURSOR.background_size, CURSOR.background_alpha[i] or CURSOR.background_alpha[#CURSOR.background_alpha])
 			end
-			local obj = rendering.draw_sprite{
-				sprite = "item/" .. name,
-				target = target,
-				render_mode = renderMode,
-				orientation_target = orientationTarget,
-				oriented_offset = orientedOffset,
-				surface = player.surface,
-				players = { player },
-				sprite_width = size,
-				sprite_height = size,
-				tint = { r = a, g = a, b = a, a = a }, -- Premultiplied alpha.
-				render_layer = CURSOR.render_layer,
-				time_to_live = ttl,
-			}
-			if obj then s.renders[#s.renders + 1] = obj end
+			draw("item/" .. name, ox, oy, size, CURSOR.alpha[i] or CURSOR.alpha[#CURSOR.alpha])
 		end
 	end
 end
@@ -326,9 +306,9 @@ end
 ------------------------------------------------------------------------
 
 ---@param player LuaPlayer
----@param tables table Direction-keyed transition table for the player's current mode.
----@param event EventData.CustomInputEvent? The input event, for its cursor position and direction.
-function HudSketch.show(player, tables, event)
+---@param tablesFor fun(itemName: string): table Gives the direction-keyed (non-looping) transition table to use for the held item.
+---@param event EventData.CustomInputEvent? The input event, for its cursor position.
+function HudSketch.show(player, tablesFor, event)
 	if player == nil or not player.valid then return end
 	local s = state(player.index)
 	clearAll(player, s)
@@ -338,9 +318,20 @@ function HudSketch.show(player, tables, event)
 	local name = heldItemName(player)
 	if not validItem(name) then return end
 	local ttl = player.mod_settings["VariantHotkeys-hud-sketch-ticks"].value
+	local tables = tablesFor(name) or {}
 
+	-- Never show the same item twice: a direction stops at the first item that is already on screen.
 	local neighbours = {}
-	for key in pairs(STEPS) do neighbours[key] = walk(tables, key, name) end
+	local shown = { [name] = true }
+	for _, key in ipairs{ "RIGHT", "LEFT", "UP", "DOWN" } do
+		local list = {}
+		for _, neighbour in ipairs(walk(tables, key, name)) do
+			if shown[neighbour] then break end
+			shown[neighbour] = true
+			list[#list + 1] = neighbour
+		end
+		neighbours[key] = list
+	end
 
 	if mode == "cursor" or mode == "both" then drawCursor(player, s, neighbours, ttl, name, event) end
 	if mode == "quickbar" or mode == "both" then drawQuickbar(player, name, neighbours, tables) end

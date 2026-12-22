@@ -1,11 +1,18 @@
 data:extend{
     {
         order = "a",
-        name = "VariantHotkeys-mode",
+        name = "VariantHotkeys-arrangement",
         type = "string-setting",
         setting_type = "runtime-per-user",
-		allowed_values = {"factoriopedia-looping", "factoriopedia-non-looping", "handmade"},
-        default_value = "factoriopedia-looping",
+        allowed_values = {"factoriopedia", "handmade", "hybrid"},
+        default_value = "factoriopedia",
+    },
+    {
+        order = "aa",
+        name = "VariantHotkeys-looping",
+        type = "bool-setting",
+        setting_type = "runtime-per-user",
+        default_value = true,
     },
     {
         order = "ab",
@@ -35,6 +42,7 @@ data:extend{
         setting_type = "runtime-per-user",
         default_value = true,
     },
+    -- Sketch HUD settings; see control/hud-sketch.lua.
     {
         order = "z-a",
         name = "VariantHotkeys-hud-sketch",
@@ -42,14 +50,6 @@ data:extend{
         setting_type = "runtime-per-user",
         allowed_values = {"none", "cursor", "quickbar", "both"},
         default_value = "both",
-    },
-    {
-        order = "z-ab",
-        name = "VariantHotkeys-hud-sketch-snap-mode",
-        type = "string-setting",
-        setting_type = "runtime-per-user",
-        allowed_values = {"raw", "build-target", "build-target-and-mode", "build-mode-only", "manual-static", "build-oriented"},
-        default_value = "manual-static",
     },
     {
         order = "z-b",
@@ -77,5 +77,15 @@ data:extend{
         default_value = 0,
         minimum_value = -2000,
         maximum_value = 2000,
+    },
+    -- Legacy: the old Mode setting, kept hidden so players' existing choice can be carried over to the new settings. The mod never writes it. See control/legacy-settings.lua.
+    {
+        order = "a",
+        name = "VariantHotkeys-mode",
+        type = "string-setting",
+        setting_type = "runtime-per-user",
+        allowed_values = {"factoriopedia-looping", "factoriopedia-non-looping", "handmade"},
+        default_value = "factoriopedia-looping",
+        hidden = true,
     },
 }

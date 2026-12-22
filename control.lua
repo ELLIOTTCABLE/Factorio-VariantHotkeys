@@ -1,7 +1,6 @@
-local HandmadeMode = require("control/handmade-arrangement") ---@as TransitionTable
+local HandmadeModes = require("control/handmade-arrangement")
 local FactoriopediaModes = require("control/factoriopedia-arrangements")
-local FactoriopediaLoopingMode = FactoriopediaModes.LOOPING ---@as TransitionTable
-local FactoriopediaNonLoopingMode = FactoriopediaModes.NON_LOOPING ---@as TransitionTable
+require("control/legacy-settings") -- Carries over players' choice from the old Mode setting.
 local HudSketch = require("control/hud-sketch")
 
 ------------------------------------------------------------------------
@@ -111,6 +110,23 @@ local function tryChangeItem(player, transitionsFor)
 	end
 end
 
+---@param transitions { string: string }
+---@param startName string
+---@param isAvailable fun(name: string): boolean
+---@return string | nil
+local function skipUnavailable(transitions, startName, isAvailable)
+	-- Follows transitions from startName and returns the first item reached that is available.
+	-- Returns nil if the chain ends, comes back to startName, or loops without reaching an available item.
+	local seen = {[startName] = true}
+	local name = transitions[startName]
+	while name ~= nil and not seen[name] do
+		if isAvailable(name) then return name end
+		seen[name] = true
+		name = transitions[name]
+	end
+	return nil
+end
+
 
 ------------------------------------------------------------------------
 -- Handlers for the custom input events.
@@ -124,37 +140,64 @@ local function handleEvent(event, transitionKey)
 	local player = game.get_player(event.player_index)
 	if player == nil or not player.valid then return end
 
-	local playerMode = player.mod_settings["VariantHotkeys-mode"].value
-	if playerMode == "factoriopedia-non-looping" then
-		transitionDict = FactoriopediaNonLoopingMode
-	elseif playerMode == "factoriopedia-looping" then
-		transitionDict = FactoriopediaLoopingMode
-	elseif playerMode == "handmade" then
-		transitionDict = HandmadeMode
-	else
-		log("Error: unknown player mode: " .. playerMode)
+	local arrangement = player.mod_settings["VariantHotkeys-arrangement"].value
+	local looping = player.mod_settings["VariantHotkeys-looping"].value
+	if arrangement ~= "factoriopedia" and arrangement ~= "handmade" and arrangement ~= "hybrid" then
+		log("Error: unknown player mode: " .. arrangement)
 		return
 	end
-	if playerMode ~= "handmade"
-		and player.hide_locked_prototypes_in_factoriopedia
-		and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value then
-		-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
-		-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
-		local force = player.force
-		tryChangeItem(player, function(startItemName)
+	local function tablesOf(modes)
+		if looping then
+			return modes.LOOPING
+		else
+			return modes.NON_LOOPING
+		end
+	end
+	local hideLocked = player.hide_locked_prototypes_in_factoriopedia and player.mod_settings["VariantHotkeys-respect-hide-unresearched"].value
+	local force = player.force
+
+	local function handmadeTransitions(startItemName)
+		-- Skip over items that can't be switched to. Missing items (e.g. Quality or Recycler disabled) are always skipped; locked ones only when Factoriopedia is hiding them.
+		local function isAvailable(name)
+			return prototypes.item[name] ~= nil and (not hideLocked or force.is_visible{type = "item", name = name})
+		end
+		return { [startItemName] = skipUnavailable(tablesOf(HandmadeModes)[transitionKey], startItemName, isAvailable) }
+	end
+
+	local function factoriopediaTransitions(startItemName)
+		if hideLocked then
+			-- Factoriopedia is hiding unresearched items for this player, so arrange only the items it still shows, plus the item we start from.
+			-- This is rebuilt on every keypress rather than cached: what's unlocked can change without any event we could invalidate a cache on, and a stale cache on one machine would desync multiplayer.
 			local unlocked = FactoriopediaModes.build(function(item)
 				return item.name == startItemName or force.is_visible{type = "item", name = item.name}
 			end)
-			if playerMode == "factoriopedia-looping" then
-				return unlocked.LOOPING[transitionKey]
+			return tablesOf(unlocked)[transitionKey]
+		else
+			return tablesOf(FactoriopediaModes)[transitionKey]
+		end
+	end
+
+	if arrangement == "handmade" then
+		tryChangeItem(player, handmadeTransitions)
+	elseif arrangement == "factoriopedia" then
+		tryChangeItem(player, factoriopediaTransitions)
+	else
+		-- Hybrid: Handmade for the items it knows, Factoriopedia for everything else. An item Handmade knows but has no link for in this direction stays put.
+		tryChangeItem(player, function(startItemName)
+			if HandmadeModes.known[startItemName] then
+				return handmadeTransitions(startItemName)
 			else
-				return unlocked.NON_LOOPING[transitionKey]
+				return factoriopediaTransitions(startItemName)
 			end
 		end)
-	else
-		tryChangeItem(player, function() return transitionDict[transitionKey] end)
 	end
-	HudSketch.show(player, transitionDict, event)
+	-- Sketch HUD: show the neighbours of whatever is now held. It always uses the non-looping tables, so short rings don't show the same item on both sides.
+	HudSketch.show(player, function(itemName)
+		if arrangement == "handmade" or (arrangement == "hybrid" and HandmadeModes.known[itemName]) then
+			return HandmadeModes.NON_LOOPING
+		end
+		return FactoriopediaModes.NON_LOOPING
+	end, event)
 end
 
 ---@diagnostic disable-next-line: param-type-mismatch
